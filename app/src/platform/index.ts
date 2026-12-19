@@ -1,7 +1,15 @@
 import type { RecInfo, Recording } from "../types";
 import type { VodItem } from "../types";
 import type { Handoff, HandoffPeer } from "../types";
-import type { Channel, EpgStats, MetaKeys, PersonView, PlayInfo, PlayRequest, Programme, SearchField, Source, SourceResult, VodDetail, VodFacets, VodKind, VodPage, VodQuery } from "../types";
+import type { Channel, EpgStats, MetaKeys, PersonView, PlayInfo, PlayRequest, Programme, RiskReport, SearchField, Source, SourceResult, VodDetail, VodFacets, VodKind, VodPage, VodQuery } from "../types";
+
+/** Options de chargement d'une source. */
+export interface LoadOptions {
+  /** Adresse déjà fournie par une autre liste : l'entrée n'est ni analysée ni gardée (iptv-org). */
+  known?: (url: string) => boolean;
+  /** Empreinte du dernier contenu chargé : s'il n'a pas changé, rien n'est réanalysé. */
+  hash?: string;
+}
 
 export interface SourcePartial {
   channels: Channel[];
@@ -90,8 +98,10 @@ export interface Backend {
    * Charge une source. `onPartial` reçoit, pendant le chargement, des lots de chaînes déjà
    * prêtes (affichage au fur et à mesure) ; le résultat final les remplace.
    */
-  loadSource(source: Source, force: boolean, onPartial?: (p: SourcePartial) => void): Promise<SourceResult>;
-  previewSource(source: Source): Promise<SourceResult>;
+  loadSource(source: Source, force: boolean, onPartial?: (p: SourcePartial) => void, options?: LoadOptions): Promise<SourceResult>;
+  previewSource(source: Source): Promise<SourceResult & { risk: RiskReport }>;
+  /** Chaînes d'une source reprises du cache (version web) : le guide doit pouvoir s'y rattacher. */
+  adoptSource?(id: string, channels: Channel[]): void;
   removeSource(id: string, purge: boolean): Promise<void>;
   loadEpg(urls: string[], force: boolean): Promise<EpgStats>;
   programmes(channels: Channel[], from: number, to: number): Promise<Record<string, Programme[]>>;

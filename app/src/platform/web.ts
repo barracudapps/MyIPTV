@@ -1,9 +1,11 @@
-import { readM3uProgressive } from "../lib/m3uStream";
+import { IdDeduper, completePrefix, dropKnownEntries, headerLine, readM3uProgressive } from "../lib/m3uStream";
+import { contentHash } from "../lib/sourceKey";
+import { yieldToMain } from "../lib/sched";
 import { t } from "../lib/t";
 import { newAbortController } from "../lib/compat";
-import type { Backend } from ".";
+import type { Backend, LoadOptions, SourcePartial } from ".";
 import type { Handoff } from "../types";
-import type { Channel, Credit, PlayInfo, SourceResult, StreamKind, VodDetail, VodFacets, VodItem, VodKind, VodPage, VodQuery } from "../types";
+import type { Channel, Credit, PlayInfo, RiskReport, StreamKind, VodDetail, VodFacets, VodItem, VodKind, VodPage, VodQuery } from "../types";
 
 /**
  * Version web / smart TV : le cœur Rust tourne en WebAssembly.
@@ -12,7 +14,7 @@ import type { Channel, Credit, PlayInfo, SourceResult, StreamKind, VodDetail, Vo
  */
 type Wasm = {
   default: (input?: unknown) => Promise<unknown>;
-  parseM3u(text: string, sourceId: string): { channels: Channel[]; epgUrls: string[] };
+  parseM3u(text: string, sourceId: string): { channels: Channel[]; epgUrls: string[]; vod?: VodItem[] };
   handoffSeal(code: string, json: string, nonce: Uint8Array): Uint8Array;
   handoffReceive(code: string, data: Uint8Array, now: number): Handoff;
   xtreamApiUrl(server: string, user: string, pass: string, action?: string): string;
@@ -22,7 +24,7 @@ type Wasm = {
   clearEpg(): void;
   programmes(channels: Channel[], from: number, to: number): Record<string, never>;
   catchupUrl(channel: Channel, start: number, stop: number, now: number): string | undefined;
-  analyzeRisk(channels: Channel[]): SourceResult["risk"];
+  analyzeRisk(channels: Channel[]): RiskReport;
   youtubeEmbed(url: string): string | undefined;
   isYoutube(url: string): boolean;
   setVod(sourceId: string, items: VodItem[]): void;
@@ -92,9 +94,17 @@ function guessKind(url: string): StreamKind {
 
 const now = () => Math.floor(Date.now() / 1000);
 
+/**
+ * Taille des morceaux de liste analysés d'un seul tenant : ~0,3 s sur une TV de 2018 avec le
+ * cœur en JavaScript ; plus large là où WebAssembly est disponible.
+ */
+const PARSE_CHUNK = typeof WebAssembly === "object" ? 1 << 20 : 96 * 1024;
+
 export async function createWebBackend(): Promise<Backend> {
   const w = await loadWasm();
   const loaded = new Map<string, Channel[]>();
+  /** Sources dont des films, séries ou radios sont dans l'index du cœur. */
+  const withVod = new Set<string>();
 
   async function fetchText(url: string): Promise<string> {
     const r = await fetch(url).catch(() => {
@@ -117,24 +127,99 @@ export async function createWebBackend(): Promise<Backend> {
 
   type Loaded = { channels: Channel[]; epgUrls: string[]; vod: VodItem[] };
 
+  /**
+   * Analyse d'une liste M3U par morceaux d'entrées complètes, en rendant la main entre deux :
+   * l'index iptv-org (2,6 Mo) bloquait la TV 8 à 14 s d'un seul tenant avec le cœur en
+   * JavaScript (wasm2js). Les entrées déjà fournies par une autre liste (`known`) sont
+   * écartées avant l'analyse. Une liste qui contient des films ou séries est réanalysée
+   * d'un seul tenant : les épisodes d'une série doivent être regroupés sur toute la liste.
+   */
+  async function parseM3uSliced(text: string, sid: string, opts: LoadOptions | undefined, onPartial?: (p: SourcePartial) => void, progress = { done: 0, total: 0 }): Promise<Loaded & { shared: string[] }> {
+    const filtered = opts?.known ? dropKnownEntries(text, opts.known) : { text, shared: [] };
+    const body = filtered.text;
+    const header = headerLine(body);
+    const ids = new IdDeduper();
+    const channels: Channel[] = [];
+    const epgUrls = new Set<string>();
+    let hasVod = false;
+    for (let pos = 0; pos < body.length; ) {
+      let end = body.length;
+      if (end - pos > PARSE_CHUNK) {
+        const cut = completePrefix(body.slice(pos, pos + PARSE_CHUNK));
+        if (cut) end = pos + cut;
+      }
+      const piece = body.slice(pos, end);
+      const pl = w.parseM3u(pos && header ? header + "\n" + piece : piece, sid);
+      pos = end;
+      if (pl.vod?.length) hasVod = true;
+      for (const u of pl.epgUrls) epgUrls.add(u);
+      const fresh = ids.fix(pl.channels);
+      for (const c of fresh) channels.push(c);
+      if (onPartial && fresh.length) onPartial({ channels: fresh, ...progress });
+      if (pos < body.length) await yieldToMain();
+    }
+    if (hasVod) {
+      const pl = w.parseM3u(body, sid);
+      return { channels: pl.channels, epgUrls: pl.epgUrls, vod: pl.vod ?? [], shared: filtered.shared };
+    }
+    return { channels, epgUrls: [...epgUrls], vod: [], shared: filtered.shared };
+  }
+
   /** Mêmes sources que l'application native, avec les analyseurs du cœur en WebAssembly. */
-  async function fetchSource(source: Parameters<Backend["loadSource"]>[0], onPartial?: Parameters<Backend["loadSource"]>[2]): Promise<Loaded> {
+  async function fetchSource(source: Parameters<Backend["loadSource"]>[0], onPartial?: Parameters<Backend["loadSource"]>[2], opts?: LoadOptions): Promise<Loaded & { shared?: string[]; hash?: string; unchanged?: boolean }> {
     const sid = source.id;
     switch (source.kind) {
       case "m3uUrl": {
-        // Premières chaînes affichées pendant le téléchargement, puis analyse de la liste entière.
         const r = await fetch(source.url).catch(() => {
           throw new Error(t("Téléchargement impossible (le serveur n'autorise peut-être pas l'accès depuis le navigateur)."));
         });
         if (!r.ok) throw new Error(t("Le serveur a répondu {status}", { status: r.status }));
-        const text = onPartial ? await readM3uProgressive(r, (chunk, p) => onPartial({ channels: w.parseM3u(chunk, sid).channels, ...p })) : await r.text();
-        const pl = w.parseM3u(text, sid) as Loaded;
-        return { channels: pl.channels, epgUrls: pl.epgUrls, vod: pl.vod ?? [] };
+        if (!onPartial || opts?.hash) {
+          // Actualisation : un contenu identique au précédent n'est pas réanalysé.
+          const text = await r.text();
+          const hash = contentHash(text);
+          if (hash === opts?.hash) return { channels: [], epgUrls: [], vod: [], hash, unchanged: true };
+          return { ...(await parseM3uSliced(text, sid, opts, onPartial)), hash };
+        }
+        // Premier chargement : chaque morceau est analysé pendant le téléchargement (premières
+        // chaînes affichées sans attendre la fin) et le résultat final en est l'assemblage.
+        const filter = opts?.known;
+        const ids = new IdDeduper();
+        const channels: Channel[] = [];
+        const shared: string[] = [];
+        const epgUrls = new Set<string>();
+        let hasVod = false;
+        let consumed = 0;
+        const text = await readM3uProgressive(
+          r,
+          (chunk, p, upTo) => {
+            consumed = upTo;
+            const f = filter ? dropKnownEntries(chunk, filter) : { text: chunk, shared: [] };
+            for (const u of f.shared) shared.push(u);
+            const pl = w.parseM3u(f.text, sid);
+            if (pl.vod?.length) hasVod = true;
+            for (const u of pl.epgUrls) epgUrls.add(u);
+            const fresh = ids.fix(pl.channels);
+            for (const c of fresh) channels.push(c);
+            if (fresh.length) onPartial({ channels: fresh, ...p });
+          },
+          PARSE_CHUNK,
+        );
+        const hash = contentHash(text);
+        if (hasVod) return { ...(await parseM3uSliced(text, sid, opts)), hash };
+        const rest = text.slice(consumed);
+        if (rest.trim()) {
+          const head = consumed ? headerLine(text) : "";
+          const tail = await parseM3uSliced(head ? head + "\n" + rest : rest, sid, opts);
+          if (tail.vod.length) return { ...(await parseM3uSliced(text, sid, opts)), hash };
+          for (const u of tail.shared) shared.push(u);
+          for (const u of tail.epgUrls) epgUrls.add(u);
+          for (const c of ids.fix(tail.channels)) channels.push(c);
+        }
+        return { channels, epgUrls: [...epgUrls], vod: [], shared, hash };
       }
-      case "m3uText": {
-        const pl = w.parseM3u(source.content, sid) as Loaded;
-        return { channels: pl.channels, epgUrls: pl.epgUrls, vod: pl.vod ?? [] };
-      }
+      case "m3uText":
+        return parseM3uSliced(source.content, sid, opts, onPartial);
       case "xtream": {
         const { server, username, password } = source;
         const api = (action: string) => fetchText(w.xtreamApiUrl(server, username, password, action)).catch(() => "[]");
@@ -238,11 +323,19 @@ export async function createWebBackend(): Promise<Backend> {
   return {
     name: "web",
     diskTimeshift: false,
-    async loadSource(source, _force, onPartial) {
-      const pl = await fetchSource(source, onPartial);
+    async loadSource(source, _force, onPartial, opts) {
+      const pl = await fetchSource(source, onPartial, opts);
+      if (pl.unchanged) return { channels: [], vodCounts: {}, epgUrls: [], fetchedAt: now(), hash: pl.hash, unchanged: true };
       loaded.set(source.id, pl.channels);
-      w.setVod(source.id, pl.vod);
-      return { channels: pl.channels, vodCounts: vodCounts(pl.vod), epgUrls: [...pl.epgUrls, ...source.epgUrls], risk: w.analyzeRisk(pl.channels), fetchedAt: now() };
+      // Reconstruire l'index des films coûte cher : rien à faire pour une liste sans contenus.
+      if (pl.vod.length || withVod.has(source.id)) w.setVod(source.id, pl.vod);
+      if (pl.vod.length) withVod.add(source.id);
+      else withVod.delete(source.id);
+      // L'analyse des risques sert à l'ajout d'une source (aperçu), pas à chaque chargement.
+      return { channels: pl.channels, vodCounts: vodCounts(pl.vod), epgUrls: [...pl.epgUrls, ...source.epgUrls], fetchedAt: now(), shared: pl.shared, hash: pl.hash };
+    },
+    adoptSource(id, channels) {
+      loaded.set(id, channels);
     },
     async previewSource(source) {
       const pl = await fetchSource(source);
@@ -252,7 +345,7 @@ export async function createWebBackend(): Promise<Backend> {
     },
     async removeSource(id) {
       loaded.delete(id);
-      w.setVod(id, []);
+      if (withVod.delete(id)) w.setVod(id, []);
       jellyfinUsers.delete(id);
     },
     async loadEpg(urls) {

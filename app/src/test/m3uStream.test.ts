@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { completePrefix, headerLine, readM3uProgressive } from "../lib/m3uStream";
+import { IdDeduper, completePrefix, dropKnownEntries, headerLine, isIptvOrgList, isIptvOrgSubList, readM3uProgressive } from "../lib/m3uStream";
 
 function list(n: number): string {
   let s = '#EXTM3U url-tvg="g.xml"\n';
@@ -36,5 +36,27 @@ describe("chargement progressif M3U", () => {
       expect(c.startsWith("#EXTM3U")).toBe(true);
       expect(c.trimEnd().endsWith(".m3u8")).toBe(true);
     }
+  });
+});
+
+describe("sous-listes iptv-org", () => {
+  it("reconnaît l'index et les sous-listes", () => {
+    expect(isIptvOrgList("https://iptv-org.github.io/iptv/index.m3u")).toBe(true);
+    expect(isIptvOrgSubList("https://iptv-org.github.io/iptv/index.m3u")).toBe(false);
+    expect(isIptvOrgSubList("https://iptv-org.github.io/iptv/countries/fr.m3u")).toBe(true);
+    expect(isIptvOrgSubList("https://iptv-org.github.io/iptv/cities/frpar.m3u")).toBe(true);
+    expect(isIptvOrgList("https://example.com/iptv/countries/fr.m3u")).toBe(false);
+  });
+  it("écarte les entrées déjà connues avec leurs options, garde l'en-tête", () => {
+    const text = '#EXTM3U x-tvg-url="g.xml"\n#EXTINF:-1,A\n#EXTVLCOPT:http-user-agent=X\nhttp://a\n#EXTINF:-1,B\nhttp://b\n#EXTINF:-1,C\nhttp://c|Referer=r\n';
+    const r = dropKnownEntries(text, (u) => u === "http://a" || u === "http://c");
+    expect(r.shared).toEqual(["http://a"]);
+    expect(r.text).toBe('#EXTM3U x-tvg-url="g.xml"\n#EXTINF:-1,B\nhttp://b\n#EXTINF:-1,C\nhttp://c|Referer=r\n');
+    expect(dropKnownEntries(text, () => false).text).toBe(text);
+  });
+  it("numérote les identifiants en double d'un morceau à l'autre comme une analyse entière", () => {
+    const d = new IdDeduper();
+    expect(d.fix([{ id: "s:a" }, { id: "s:a~1" }, { id: "s:b" }]).map((c) => c.id)).toEqual(["s:a", "s:a~1", "s:b"]);
+    expect(d.fix([{ id: "s:a" }, { id: "s:c" }, { id: "s:c~1" }]).map((c) => c.id)).toEqual(["s:a~2", "s:c", "s:c~1"]);
   });
 });

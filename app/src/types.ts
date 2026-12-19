@@ -76,8 +76,15 @@ export interface SourceResult {
   channels: Channel[];
   vodCounts: Record<string, number>;
   epgUrls: string[];
-  risk: RiskReport;
+  /** Analyse des risques : calculée pour l'aperçu d'une source, pas à chaque chargement. */
+  risk?: RiskReport;
   fetchedAt: number;
+  /** Adresses fournies par une autre liste (sous-listes iptv-org), non analysées de nouveau. */
+  shared?: string[];
+  /** Empreinte du contenu téléchargé (version web) : un contenu inchangé n'est pas réanalysé. */
+  hash?: string;
+  /** Contenu identique à l'empreinte fournie : le résultat précédent reste valable. */
+  unchanged?: boolean;
 }
 
 export interface EpgStats {

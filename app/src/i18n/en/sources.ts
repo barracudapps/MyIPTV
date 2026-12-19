@@ -238,6 +238,7 @@ const EN: Record<string, string> = {
   "Enregistrement": "Recording",
   "{n} Mo": "{n} MB",
   "Chargement des sources": "Loading sources",
+  "Actualisation des sources": "Refreshing sources",
   "Chargement des nouvelles sources": "Loading new sources",
   "Guide des programmes": "Programme guide",
   "{n} guide à lire": "{n} guide to read",

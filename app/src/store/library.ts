@@ -8,6 +8,10 @@ import type { Channel, EpgStats, Programme, Source } from "../types";
 import { errorMessage, nowSec } from "../lib/util";
 import { useSettings } from "./settings";
 import { autoGuideUrls, filterEpgUrls } from "../lib/languages";
+import { isIptvOrgList, isIptvOrgSubList } from "../lib/m3uStream";
+import { CACHE_FORMAT, deleteCache, putCache, readCache, type CachedSource } from "../lib/sourceCache";
+import { whenIdle } from "../lib/sched";
+import { isTvDevice } from "../lib/compat";
 
 interface LibraryState {
   channels: Channel[];
@@ -25,6 +29,8 @@ interface LibraryState {
   vodCounts: Record<string, number>;
   /** Incrémenté à chaque rechargement : invalide les vues de la bibliothèque. */
   libraryVersion: number;
+  /** Chaînes par source, y compris celles fournies par une autre liste (sous-listes iptv-org). */
+  sourceCounts: Record<string, number>;
 
   loadAll(force?: boolean): Promise<void>;
   loadEpg(force?: boolean): Promise<void>;
@@ -33,25 +39,42 @@ interface LibraryState {
 
 /** Chaînes dont les programmes restent en mémoire (le guide et les vignettes en redemandent au besoin). */
 const MAX_GUIDE_CHANNELS = 1500;
-/** Sources chargées en parallèle. */
-const LOAD_CONCURRENCY = 6;
+/** Sources chargées en parallèle : peu sur TV (processeur et réseau modestes). */
+const LOAD_CONCURRENCY = isTvDevice ? 3 : 6;
+/** Calme demandé avant chaque étape de fond : rien ne se charge pendant que l'on navigue. */
+const QUIET_MS = isTvDevice ? 2000 : 400;
+/** Âge au-delà duquel une source reprise du cache est actualisée en arrière-plan (version web). */
+const REFRESH_AFTER_MS = 12 * 3600 * 1000;
 let loadGeneration = 0;
 
 /** Résultat brut par source, gardé pour ne recharger que les sources nouvelles ou modifiées. */
 interface LoadedSource {
   signature: string;
+  /** Chaînes propres à la source. */
   channels: Channel[];
+  /** Adresses fournies par une autre liste iptv-org (chaînes identiques, non dupliquées). */
+  shared: string[];
   epgUrls: string[];
   vodCounts: Record<string, number>;
+  fetchedAt: number;
+  hash?: string;
   error?: string;
 }
 const loaded = new Map<string, LoadedSource>();
+/**
+ * Listes iptv-org : adresse -> chaîne de la liste qui la fournit. Les centaines de sous-listes
+ * (catégories, pays, langues, régions, villes) reprennent les entrées de l'index : chacune n'y
+ * est analysée et gardée qu'une fois, les autres listes y renvoient.
+ */
+const owners = new Map<string, Channel>();
 /** Chaînes déjà reçues d'une source encore en chargement (affichées au fur et à mesure). */
 const partials = new Map<string, Channel[]>();
 /** Intervalle minimal entre deux affichages intermédiaires (regroupement des copies compris). */
-const PARTIAL_PUBLISH_MS = 600;
+const PARTIAL_PUBLISH_MS = 1000;
 /** Guides du dernier chargement du guide : inutile de le relire s'ils n'ont pas changé. */
 let lastEpgKey = "";
+/** Cache des résultats déjà relu (une fois par lancement). */
+let cacheRead = false;
 
 /** Ce qui change le contenu d'une source (pas son nom ni son état d'affichage). */
 function sourceSignature(s: Source): string {
@@ -62,6 +85,19 @@ function sourceSignature(s: Source): string {
     delete r.contentStored;
   }
   return JSON.stringify(r);
+}
+
+const iptvOrg = (s: Source) => s.kind === "m3uUrl" && isIptvOrgList(s.url);
+const iptvSub = (s: Source) => s.kind === "m3uUrl" && isIptvOrgSubList(s.url);
+
+/** Enregistre les chaînes d'une liste iptv-org comme fournisseuses de leurs adresses. */
+function claim(r: LoadedSource) {
+  for (const c of r.channels) if (!owners.has(c.url)) owners.set(c.url, c);
+}
+
+/** Oublie les adresses fournies par une source (retirée, désactivée ou rechargée). */
+function release(r: LoadedSource | undefined) {
+  if (r) for (const c of r.channels) if (owners.get(c.url) === c) owners.delete(c.url);
 }
 
 function canFetchGuides(): boolean {
@@ -76,15 +112,28 @@ function publish(set: (fn: (s: LibraryState) => Partial<LibraryState>) => void, 
   const epgUrls: string[] = [];
   const vodCounts: Record<string, number> = {};
   const errors: Record<string, string> = {};
+  const sourceCounts: Record<string, number> = {};
+  const aliases: [string, string][] = [];
   for (const s of sources) {
     const partial = partials.get(s.id);
-    const r = loaded.get(s.id) ?? (partial ? { signature: "", channels: partial, epgUrls: [], vodCounts: {} } : undefined);
+    const r = loaded.get(s.id) ?? (partial ? { channels: partial, shared: [] as string[], epgUrls: [] as string[], vodCounts: {} as Record<string, number>, error: undefined } : undefined);
     if (!r) continue;
     if (r.error) errors[s.id] = r.error;
     // Listes intégrées : un flux servi depuis une adresse IP brute est le plus souvent un relais
     // non officiel d'une chaîne ; écarté sauf choix contraire de l'utilisateur.
-    all.push(...(!s.builtin || includeUnverified ? r.channels : r.channels.filter((c) => !/^https?:\/\/\d{1,3}(\.\d{1,3}){3}[:/]/.test(c.url))));
-    epgUrls.push(...r.epgUrls);
+    const own = !s.builtin || includeUnverified ? r.channels : r.channels.filter((c) => !/^https?:\/\/\d{1,3}(\.\d{1,3}){3}[:/]/.test(c.url));
+    for (const c of own) all.push(c);
+    let count = own.length;
+    // Chaîne fournie par une autre liste : son identifiant dans cette liste (favoris, listes
+    // parentales enregistrés avec) reste reconnu. Même clé, seul le préfixe de la source change.
+    for (const url of r.shared) {
+      const o = owners.get(url);
+      if (!o) continue;
+      count++;
+      aliases.push([`${s.id}:${o.id.slice(o.id.indexOf(":") + 1)}`, o.id]);
+    }
+    sourceCounts[s.id] = count;
+    for (const u of r.epgUrls) epgUrls.push(u);
     for (const [k, n] of Object.entries(r.vodCounts)) vodCounts[k] = (vodCounts[k] ?? 0) + n;
   }
   // Guides limités aux pays des langues favorites de tous les profils.
@@ -95,12 +144,17 @@ function publish(set: (fn: (s: LibraryState) => Partial<LibraryState>) => void, 
   const grouped = groupChannels(all);
   const byId = new Map<string, Channel>();
   for (const c of grouped) for (const id of channelIds(c)) byId.set(id, c);
+  for (const [alias, id] of aliases) {
+    const c = byId.get(id);
+    if (c && !byId.has(alias)) byId.set(alias, c);
+  }
   set((st) => ({
     channels: grouped,
     byId,
     errors,
     loading: intermediate,
     vodCounts,
+    sourceCounts,
     libraryVersion: st.libraryVersion + 1,
     epgUrls: filterEpgUrls([...new Set([...epgUrls, ...(autoGuide ? autoGuideUrls(langs) : [])])], langs),
   }));
@@ -119,83 +173,197 @@ export const useLibrary = create<LibraryState>()((set, get) => ({
   epgVersion: 0,
   vodCounts: {},
   libraryVersion: 0,
+  sourceCounts: {},
 
   async loadAll(force = false) {
     // Un nouveau chargement remplace le précédent : celui-ci s'arrête. Les sources déjà
     // chargées restent acquises, le suivant ne refait que ce qui manque.
     const gen = ++loadGeneration;
     const current = () => gen === loadGeneration;
-    const backend = await getBackend();
     const all_sources = useSettings.getState().sources;
     const sources = all_sources.filter((s) => s.enabled);
     const wanted = new Set(sources.map((s) => s.id));
+    const web = !isTauri;
+
+    // Version web et TV : affichage immédiat depuis le cache des résultats analysés, avant
+    // même de charger le cœur ; les sources sont actualisées ensuite, en arrière-plan.
+    if (web && !cacheRead) {
+      cacheRead = true;
+      const cache = await readCache().catch(() => new Map<string, CachedSource>());
+      if (!current()) return;
+      const known = new Set(all_sources.map((s) => s.id));
+      void deleteCache([...cache.keys()].filter((id) => !known.has(id)));
+      for (const s of sources) {
+        const c = cache.get(s.id);
+        if (!c || loaded.has(s.id) || c.signature !== sourceSignature(s)) continue;
+        const r: LoadedSource = { signature: c.signature, channels: c.channels, shared: c.shared ?? [], epgUrls: c.epgUrls, vodCounts: {}, fetchedAt: c.fetchedAt, hash: c.hash };
+        loaded.set(s.id, r);
+        if (iptvOrg(s)) claim(r);
+      }
+      if (loaded.size) publish(set, sources);
+    }
+
+    const backend = await getBackend();
+    if (!current()) return;
+    if (backend.adoptSource) for (const [id, r] of loaded) backend.adoptSource(id, r.channels);
 
     // Sources retirées ou désactivées : libérées du backend (le cache disque est conservé).
-    for (const id of [...loaded.keys()]) if (!wanted.has(id)) loaded.delete(id);
+    for (const [id, r] of [...loaded]) if (!wanted.has(id)) (loaded.delete(id), release(r));
     await Promise.all(all_sources.filter((s) => !s.enabled).map((s) => backend.removeSource(s.id, false).catch(() => undefined)));
+    // Une liste qui renvoie à une adresse dont la source fournisseuse a disparu est rechargée.
+    for (const [id, r] of [...loaded]) if (r.shared.some((u) => !owners.has(u))) (loaded.delete(id), release(r));
 
     // Seules les sources nouvelles ou dont la configuration a changé sont (re)chargées.
     const pending = sources.filter((s) => force || loaded.get(s.id)?.signature !== sourceSignature(s));
-    if (!pending.length && !force) {
+    // Version web : sources reprises du cache depuis trop longtemps, actualisées sans urgence.
+    const stale = web && !force ? sources.filter((s) => !pending.includes(s) && Date.now() - (loaded.get(s.id)?.fetchedAt ?? 0) > REFRESH_AFTER_MS) : [];
+    if (!pending.length && !stale.length) {
       publish(set, sources);
-      if (get().epgUrls.join() !== lastEpgKey) await get().loadEpg();
+      if (get().epgUrls.join() !== lastEpgKey) {
+        await whenIdle(QUIET_MS);
+        if (current()) await get().loadEpg();
+      }
       return;
     }
-    set({ loading: true });
-    const task = startTask(pending.length === sources.length ? t("Chargement des sources") : t("Chargement des nouvelles sources"), { done: 0, total: pending.length });
-    // Quelques sources à la fois : des centaines en même temps saturent le réseau et l'app.
-    // Une source en échec n'empêche pas les autres.
-    const queue = [...pending];
-    // Affichage au fur et à mesure : chaque source terminée, et chaque lot de chaînes d'une
-    // grande liste, est publié sans attendre les autres (au plus toutes les 600 ms).
-    let lastPublish = 0;
-    let publishCost = 0;
-    let publishTimer: ReturnType<typeof setTimeout> | undefined;
-    const publishSoon = () => {
-      if (publishTimer) return;
-      // Publication proportionnée à son coût : regrouper des dizaines de milliers de chaînes prend
-      // plus d'une seconde sur une TV ; à 600 ms d'intervalle le fil principal ne respirait plus.
-      const wait = Math.max(0, lastPublish + Math.max(PARTIAL_PUBLISH_MS, publishCost * 4) - Date.now());
-      publishTimer = setTimeout(() => {
-        publishTimer = undefined;
-        if (!current()) return;
-        const started = Date.now();
-        publish(set, sources, true);
-        lastPublish = Date.now();
-        publishCost = lastPublish - started;
-      }, wait);
-    };
-    const worker = async () => {
-      for (let s = queue.shift(); s && current(); s = queue.shift()) {
-        const src = s;
-        try {
-          task.update({ detail: src.name });
-          const r = await backend.loadSource(await withContent(src), force, (p) => {
+
+    /**
+     * Charge une série de sources, quelques-unes à la fois, en rendant la main entre deux et
+     * jamais pendant que l'utilisateur navigue. Les sous-listes iptv-org attendent l'index
+     * (et les autres listes iptv-org) : elles n'ont alors presque plus rien à analyser.
+     * Renvoie vrai si des chaînes ont changé.
+     */
+    const run = async (list: Source[], refresh: boolean, task: ReturnType<typeof startTask>): Promise<boolean> => {
+      let changed = false;
+      const ordered = [...list.filter((s) => !iptvSub(s)), ...list.filter(iptvSub)];
+      const firsts = ordered.filter((s) => iptvOrg(s) && !iptvSub(s));
+      let firstsLeft = firsts.length;
+      let firstsDone: () => void = () => undefined;
+      const firstsReady = firstsLeft ? new Promise<void>((r) => (firstsDone = r)) : Promise.resolve();
+      const queue = [...ordered];
+      // Affichage au fur et à mesure : au plus toutes les secondes, plus espacé si le
+      // regroupement coûte cher, et seulement quand l'utilisateur ne navigue pas.
+      let lastPublish = 0;
+      let publishCost = 0;
+      let publishTimer: ReturnType<typeof setTimeout> | undefined;
+      const publishSoon = () => {
+        if (publishTimer || refresh) return;
+        const wait = Math.max(0, lastPublish + Math.max(PARTIAL_PUBLISH_MS, publishCost * 8) - Date.now());
+        publishTimer = setTimeout(async () => {
+          await whenIdle(QUIET_MS);
+          publishTimer = undefined;
+          if (!current()) return;
+          const started = Date.now();
+          publish(set, sources, true);
+          lastPublish = Date.now();
+          publishCost = lastPublish - started;
+        }, wait);
+      };
+      const worker = async () => {
+        for (let s = queue.shift(); s && current(); s = queue.shift()) {
+          const src = s;
+          if (iptvSub(src)) await firstsReady;
+          await whenIdle(QUIET_MS);
+          if (!current()) return;
+          const before = loaded.get(src.id);
+          try {
+            task.update({ detail: src.name });
+            const known = iptvOrg(src)
+              ? (url: string) => {
+                  const o = owners.get(url);
+                  return !!o && o.sourceId !== src.id;
+                }
+              : undefined;
+            const r = await backend.loadSource(
+              await withContent(src),
+              force,
+              refresh
+                ? undefined
+                : (p) => {
+                    if (!current()) return;
+                    const list = partials.get(src.id) ?? [];
+                    for (const c of p.channels) list.push(c);
+                    partials.set(src.id, list);
+                    task.update({ detail: `${src.name} · ${plural(list.length, "{n} chaîne", "{n} chaînes")}${p.total ? ` (${Math.round((p.done / p.total) * 100)} %)` : ""}` });
+                    publishSoon();
+                  },
+              { known, hash: refresh ? before?.hash : undefined },
+            );
             if (!current()) return;
-            const list = [...(partials.get(src.id) ?? []), ...p.channels];
-            partials.set(src.id, list);
-            task.update({ detail: `${src.name} · ${plural(list.length, "{n} chaîne", "{n} chaînes")}${p.total ? ` (${Math.round((p.done / p.total) * 100)} %)` : ""}` });
-            publishSoon();
-          });
-          loaded.set(s.id, { signature: sourceSignature(s), channels: r.channels, epgUrls: r.epgUrls, vodCounts: r.vodCounts ?? {} });
-        } catch (e) {
-          loaded.set(s.id, { signature: sourceSignature(s), channels: [], epgUrls: [], vodCounts: {}, error: errorMessage(e) });
-        } finally {
-          partials.delete(src.id);
-          task.step();
-          if (queue.length || pendingWorkers > 1) publishSoon();
+            if (r.unchanged && before) {
+              before.fetchedAt = Date.now();
+              if (web) void putCache(src.id, { format: CACHE_FORMAT, signature: before.signature, fetchedAt: before.fetchedAt, hash: before.hash, channels: before.channels, epgUrls: before.epgUrls, shared: before.shared });
+              continue;
+            }
+            // Application native : les sous-listes arrivent entières, les doublons sont retirés ici.
+            let own = r.channels;
+            const shared = r.shared ?? [];
+            if (known && !r.shared) {
+              own = [];
+              for (const c of r.channels) if (known(c.url)) shared.push(c.url);
+              else own.push(c);
+            }
+            const entry: LoadedSource = { signature: sourceSignature(src), channels: own, shared, epgUrls: r.epgUrls, vodCounts: r.vodCounts ?? {}, fetchedAt: Date.now(), hash: r.hash };
+            release(before);
+            loaded.set(src.id, entry);
+            if (iptvOrg(src)) claim(entry);
+            changed = true;
+            // Seules les listes sans films ni séries sont gardées : le cœur web ne les a qu'en mémoire.
+            if (web && !Object.keys(entry.vodCounts).length) void putCache(src.id, { format: CACHE_FORMAT, signature: entry.signature, fetchedAt: entry.fetchedAt, hash: entry.hash, channels: own, epgUrls: entry.epgUrls, shared });
+          } catch (e) {
+            // Une actualisation en échec garde les chaînes déjà connues.
+            if (!before || !refresh) {
+              loaded.set(src.id, { signature: sourceSignature(src), channels: [], shared: [], epgUrls: [], vodCounts: {}, fetchedAt: Date.now(), error: errorMessage(e) });
+              release(before);
+              changed = true;
+            }
+          } finally {
+            partials.delete(src.id);
+            task.step();
+            if (firsts.includes(src) && --firstsLeft === 0) firstsDone();
+            if (changed && (queue.length || pendingWorkers > 1) && loaded.get(src.id)?.channels.length) publishSoon();
+          }
         }
-      }
+      };
+      let pendingWorkers = Math.min(LOAD_CONCURRENCY, queue.length);
+      await Promise.all(Array.from({ length: pendingWorkers }, () => worker().finally(() => pendingWorkers--)));
+      // Un arrêt anticipé ne doit pas laisser des sous-listes en attente de l'index.
+      firstsDone();
+      clearTimeout(publishTimer);
+      return changed;
     };
-    let pendingWorkers = Math.min(LOAD_CONCURRENCY, queue.length);
-    await Promise.all(Array.from({ length: pendingWorkers }, () => worker().finally(() => pendingWorkers--)));
-    clearTimeout(publishTimer);
-    task.end();
-    if (!current()) return;
-    publish(set, sources);
-    // Le guide n'est relu que si ses adresses ont changé ou si de nouvelles chaînes peuvent s'y rattacher.
-    const newChannels = pending.some((p) => loaded.get(p.id)?.channels.length);
-    if (force || newChannels || get().epgUrls.join() !== lastEpgKey) await get().loadEpg(force);
+
+    if (pending.length) {
+      set({ loading: true });
+      const task = startTask(pending.length === sources.length ? t("Chargement des sources") : t("Chargement des nouvelles sources"), { done: 0, total: pending.length });
+      try {
+        await run(pending, false, task);
+      } finally {
+        task.end();
+      }
+      if (!current()) return;
+      publish(set, sources);
+      // Le guide n'est relu que si ses adresses ont changé ou si de nouvelles chaînes peuvent s'y rattacher.
+      const newChannels = pending.some((p) => loaded.get(p.id)?.channels.length || loaded.get(p.id)?.shared.length);
+      if (force || newChannels || get().epgUrls.join() !== lastEpgKey) {
+        await whenIdle(QUIET_MS);
+        if (!current()) return;
+        await get().loadEpg(force);
+      }
+    }
+    if (stale.length && current()) {
+      const task = startTask(t("Actualisation des sources"), { done: 0, total: stale.length });
+      let refreshed = false;
+      try {
+        refreshed = await run(stale, true, task);
+      } finally {
+        task.end();
+      }
+      if (!current() || !refreshed) return;
+      await whenIdle(QUIET_MS);
+      if (!current()) return;
+      publish(set, sources);
+      if (get().epgUrls.join() !== lastEpgKey) await get().loadEpg();
+    }
   },
 
   async loadEpg(force = false) {
