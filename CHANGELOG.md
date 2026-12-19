@@ -4,6 +4,9 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), ver
 
 ## [Non publié]
 
+### Amélioré
+- Téléviseurs plus réactifs : pas d'aperçu vidéo au focus par défaut (un seul décodeur, processeur modeste ; réactivable dans Réglages › Lecture), ni de neige saisonnière ou d'animation de la mascotte.
+
 ## [0.8.0] - 2026-12-19
 
 ### Modifié

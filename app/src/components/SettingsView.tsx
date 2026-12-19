@@ -1,4 +1,5 @@
 import { BufferChoice } from "./BufferChoice";
+import { isTvDevice } from "../lib/compat";
 import { useMemo, useState } from "react";
 import { useActiveProfile, useSettings } from "../store/settings";
 import { askPin, useUi } from "../store/ui";
@@ -448,7 +449,7 @@ function PlaybackSettings() {
       <Toggle
         label={t("Aperçu au survol")}
         hint={t("La chaîne ou la bande-annonce se lance en petit et sans le son après un instant sur une tuile, et s'arrête dès que vous la quittez. Une seule à la fois, jamais pendant une lecture.")}
-        checked={pb.preview !== false}
+        checked={isTvDevice ? pb.preview === true : pb.preview !== false}
         onChange={(v) => set({ preview: v })}
       />
       <Toggle label={t("Reprendre la dernière chaîne au démarrage")} checked={pb.resumeLastChannel} onChange={(v) => set({ resumeLastChannel: v })} />

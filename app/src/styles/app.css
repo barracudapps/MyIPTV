@@ -1550,6 +1550,9 @@ html.tv .nav-item:focus-visible svg { color: inherit; }
 /* Matériel modeste : pas de flou sur la vidéo ni d'animation coûteuse. */
 html.tv .video-blocked { filter: brightness(.12); }
 html.tv .tv-static { display: none; }
+/* Décor animé (neige saisonnière, mascotte) : composité en continu, trop coûteux sur ces TV. */
+html.tv .season { display: none; }
+html.tv .mascot-svg, html.tv .mascot-svg .antennas, html.tv .eq span { animation: none !important; }
 html.tv .modal-backdrop, html.tv .detail-backdrop { background: rgba(0,0,0,.78); }
 
 /* Raccourci des touches de couleur, en bas de l'écran (TV seulement). */

@@ -2,6 +2,7 @@ import { create } from "zustand";
 import type { Channel } from "../types";
 import { usePlayer } from "../store/player";
 import { useSettings } from "../store/settings";
+import { isTvDevice } from "./compat";
 
 /**
  * Aperçu au survol ou au focus de la télécommande : après un court délai, la chaîne (ou la
@@ -24,7 +25,9 @@ let pendingKey: string | null = null;
 
 function enabled(): boolean {
   const p = usePlayer.getState();
-  return useSettings.getState().playback.preview !== false && !p.channel && !p.media && !document.hidden;
+  // TV : un seul décodeur vidéo matériel et un processeur modeste ; aperçus seulement si demandés.
+  const pref = useSettings.getState().playback.preview;
+  return (isTvDevice ? pref === true : pref !== false) && !p.channel && !p.media && !document.hidden;
 }
 
 export function clearPreview(key?: string) {
