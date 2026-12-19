@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0b0d12">
+<meta name="referrer" content="no-referrer">
+<title>Télécommande MyIPTV</title>
+<!--
+  Télécommande des versions web et TV de MyIPTV (app/src/lib/relay.ts côté TV).
+  La clé et le sujet sont dans le fragment de l'adresse (#1.<sujet>.<clé>) : jamais envoyés
+  au serveur de cette page. Les commandes passent par des relais MQTT publics (wss),
+  chiffrées de bout en bout en AES-GCM.
+-->
+<style>
+  :root { --bg: #0b0d12; --surface: #161a24; --surface-2: #1f2433; --border: #2a3142; --text: #eef1f7; --dim: #98a2b8; --accent: #6d5dfc; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 16px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  body { padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom)); max-width: 440px; margin: 0 auto; user-select: none; }
+  header { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; min-height: 56px; }
+  header img { width: 48px; height: 48px; object-fit: contain; border-radius: 10px; background: var(--surface); }
+  header .t { min-width: 0; }
+  header strong { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  header small { color: var(--dim); display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .status { margin-left: auto; width: 10px; height: 10px; border-radius: 50%; background: #e5484d; flex: none; }
+  .status.on { background: #30a46c; }
+  form { display: flex; gap: 8px; margin-bottom: 16px; }
+  input { flex: 1; min-width: 0; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; }
+  button { font: inherit; color: var(--text); background: var(--surface-2); border: 1px solid var(--border); border-radius: 14px; padding: 0; cursor: pointer; touch-action: manipulation; }
+  button:active { transform: scale(.96); background: var(--accent); }
+  .send { padding: 0 16px; background: var(--accent); border-color: var(--accent); }
+  .pad { position: relative; width: 240px; height: 240px; margin: 8px auto 20px; border-radius: 50%; background: var(--surface); border: 1px solid var(--border); }
+  .pad button { position: absolute; width: 72px; height: 72px; border-radius: 50%; background: transparent; border: 0; font-size: 26px; }
+  .pad .up { top: 6px; left: 84px; } .pad .down { bottom: 6px; left: 84px; }
+  .pad .left { left: 6px; top: 84px; } .pad .right { right: 6px; top: 84px; }
+  .pad .ok { top: 72px; left: 72px; width: 96px; height: 96px; background: var(--accent); font-size: 18px; font-weight: 700; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 10px; }
+  .grid button { height: 56px; font-size: 15px; }
+  .grid button span { display: block; font-size: 22px; line-height: 1; }
+  .colors { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 12px; }
+  .colors button { height: 40px; font-size: 13px; color: #fff; border: 0; }
+  .views { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; }
+  .views button { flex: none; padding: 10px 14px; font-size: 14px; }
+  p.note { color: var(--dim); font-size: 13px; text-align: center; }
+  .error { text-align: center; padding: 40px 10px; color: var(--dim); }
+</style>
+</head>
+<body>
+  <div id="bad" class="error" hidden>
+    <h2>Lien incomplet</h2>
+    <p>Scannez de nouveau le QR code affiché sur la TV (touche jaune de la télécommande).</p>
+  </div>
+  <div id="app" hidden>
+  <header>
+    <img id="logo" alt="" hidden referrerpolicy="no-referrer">
+    <div class="t"><strong id="title">MyIPTV</strong><small id="sub">Connexion…</small></div>
+    <span class="status" id="status" title="Connexion"></span>
+  </header>
+
+  <form id="search">
+    <input id="q" placeholder="Rechercher une chaîne, un film…" autocomplete="off" enterkeyhint="search">
+    <button class="send" aria-label="Rechercher">🔍</button>
+  </form>
+
+  <div class="pad">
+    <button class="up" data-key="ArrowUp" aria-label="Haut">▲</button>
+    <button class="left" data-key="ArrowLeft" aria-label="Gauche">◀</button>
+    <button class="ok" data-key="Enter">OK</button>
+    <button class="right" data-key="ArrowRight" aria-label="Droite">▶</button>
+    <button class="down" data-key="ArrowDown" aria-label="Bas">▼</button>
+  </div>
+
+  <div class="grid">
+    <button data-key="Escape"><span>↩</span>Retour</button>
+    <button data-action="playpause"><span>⏯</span>Lecture</button>
+    <button data-action="info"><span>ℹ</span>Info</button>
+    <button data-action="chdown"><span>−</span>Chaîne</button>
+    <button data-action="recall"><span>⇆</span>Préc.</button>
+    <button data-action="chup"><span>+</span>Chaîne</button>
+    <button data-action="back30"><span>⏪</span>−30 s</button>
+    <button data-action="stop"><span>⏹</span>Arrêt</button>
+    <button data-action="fwd30"><span>⏩</span>+30 s</button>
+  </div>
+
+  <div class="colors">
+    <button data-action="red" style="background:#e53935">Guide</button>
+    <button data-action="green" style="background:#43a047">Favoris</button>
+    <button data-action="fullscreen" style="background:#b59a00">Plein écran</button>
+    <button data-action="blue" style="background:#1e88e5">Recherche</button>
+  </div>
+
+  <div class="views">
+    <button data-view="live">Direct</button>
+    <button data-view="guide">Guide</button>
+    <button data-view="vod:movie">Films</button>
+    <button data-view="vod:series">Séries</button>
+    <button data-view="favorites">Favoris</button>
+    <button data-view="search">Recherche</button>
+  </div>
+  <p class="note">Gardez cette page ouverte pendant que vous regardez. Ajoutez-la à l'écran d'accueil pour la retrouver.</p>
+  </div>
+
+<script>
+"use strict";
+const RELAYS = ["wss://broker.emqx.io:8084/mqtt", "wss://broker.hivemq.com:8884/mqtt"];
+const enc = new TextEncoder(), dec = new TextDecoder();
+const unb64 = (t) => Uint8Array.from(atob(t.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+const parts = location.hash.slice(1).split(".");
+const statusEl = document.getElementById("status");
+let key = null;
+const id = parts[1];
+
+// --- MQTT 3.1.1 minimal (même format que app/src/lib/relay.ts) ---
+const varint = (n) => { const o = []; do { let b = n % 128; n = Math.floor(n / 128); if (n > 0) b |= 128; o.push(b); } while (n > 0); return o; };
+const str = (s) => { const b = enc.encode(s); return [b.length >> 8, b.length & 255, ...b]; };
+const packet = (type, body) => { const h = [type, ...varint(body.length)]; const o = new Uint8Array(h.length + body.length); o.set(h); o.set(body, h.length); return o; };
+const connectPk = (cid) => packet(0x10, [...str("MQTT"), 4, 2, 0, 50, ...str(cid)]);
+const subscribePk = (topic) => packet(0x82, [0, 1, ...str(topic), 0]);
+const publishPk = (topic, payload) => { const t = str(topic); const b = new Uint8Array(t.length + payload.length); b.set(t); b.set(payload, t.length); return packet(0x30, b); };
+function parse(buf) {
+  const out = []; let i = 0;
+  while (i < buf.length) {
+    let len = 0, mul = 1, j = i + 1, ok = false;
+    for (; j < buf.length && j < i + 5; j++) { len += (buf[j] & 127) * mul; mul *= 128; if (!(buf[j] & 128)) { ok = true; j++; break; } }
+    if (!ok || j + len > buf.length) break;
+    const type = buf[i] >> 4, body = buf.subarray(j, j + len);
+    if (type === 3) { const tl = (body[0] << 8) | body[1]; const qos = (buf[i] >> 1) & 3; out.push({ type, topic: dec.decode(body.subarray(2, 2 + tl)), payload: body.subarray(2 + tl + (qos ? 2 : 0)) }); }
+    else out.push({ type });
+    i = j + len;
+  }
+  return { out, rest: buf.slice(i) };
+}
+
+async function seal(data) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, enc.encode(JSON.stringify(data))));
+  const o = new Uint8Array(12 + ct.length); o.set(iv); o.set(ct, 12); return o;
+}
+async function open(bytes) {
+  return JSON.parse(dec.decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes.subarray(0, 12) }, key, bytes.subarray(12))));
+}
+
+const sockets = [];
+function connect(url, idx) {
+  const ws = new WebSocket(url, "mqtt");
+  ws.binaryType = "arraybuffer";
+  let buf = new Uint8Array(0), ping = 0;
+  ws.onopen = () => {
+    ws.send(connectPk("myiptv-phone-" + Math.random().toString(36).slice(2, 10)));
+    ws.send(subscribePk(`myiptv/${id}/state`));
+    ping = setInterval(() => ws.readyState === 1 && ws.send(new Uint8Array([0xc0, 0])), 40000);
+  };
+  ws.onmessage = (e) => {
+    const d = new Uint8Array(e.data), all = new Uint8Array(buf.length + d.length);
+    all.set(buf); all.set(d, buf.length);
+    const r = parse(all); buf = r.rest;
+    for (const p of r.out) {
+      if (p.type === 2) { ws.ready = true; refresh(); seal({ type: "hello", value: "", ts: Date.now() }).then((b) => ws.send(publishPk(`myiptv/${id}/cmd`, b))); }
+      if (p.type === 3 && p.payload.length > 12) open(p.payload.slice()).then(show).catch(() => {});
+    }
+  };
+  ws.onclose = () => { clearInterval(ping); ws.ready = false; sockets[idx] = null; refresh(); setTimeout(() => (sockets[idx] = connect(url, idx)), document.hidden ? 8000 : 2000); };
+  ws.onerror = () => {};
+  return ws;
+}
+function refresh() { statusEl.classList.toggle("on", sockets.some((w) => w && w.ready)); }
+function show(s) {
+  document.getElementById("title").textContent = s.title || "MyIPTV";
+  document.getElementById("sub").textContent = s.subtitle || (s.title ? "" : "Rien en lecture");
+  const logo = document.getElementById("logo");
+  if (s.logo) { logo.src = s.logo; logo.hidden = false; } else logo.hidden = true;
+}
+async function send(type, value) {
+  if (navigator.vibrate) navigator.vibrate(12);
+  const b = await seal({ type, value, ts: Date.now() });
+  // Envoyé sur chaque relais connecté : la TV ignore les doublons.
+  for (const ws of sockets) if (ws && ws.ready) ws.send(publishPk(`myiptv/${id}/cmd`, b));
+}
+
+(async () => {
+  if (parts[0] !== "1" || !parts[1] || !parts[2]) { document.getElementById("bad").hidden = false; return; }
+  try { key = await crypto.subtle.importKey("raw", unb64(parts[2]), { name: "AES-GCM" }, false, ["encrypt", "decrypt"]); }
+  catch { document.getElementById("bad").hidden = false; return; }
+  document.getElementById("app").hidden = false;
+  RELAYS.forEach((u, i) => (sockets[i] = connect(u, i)));
+  document.querySelectorAll("[data-key]").forEach((b) => b.addEventListener("click", () => send("key", b.dataset.key)));
+  document.querySelectorAll("[data-action]").forEach((b) => b.addEventListener("click", () => send("action", b.dataset.action)));
+  document.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => send("view", b.dataset.view)));
+  document.getElementById("search").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const q = document.getElementById("q");
+    if (q.value.trim()) send("text", q.value.trim());
+    q.blur();
+  });
+})();
+</script>
+</body>
+</html>

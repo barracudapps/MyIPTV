@@ -4,7 +4,11 @@ import { useLibrary } from "./store/library";
 import { usePlayer } from "./store/player";
 import { useUi } from "./store/ui";
 import { applyTheme, BUILTIN_THEMES } from "./lib/themes";
-import { installSpatialNavigation } from "./lib/spatial";
+import { focusScreen, installSpatialNavigation } from "./lib/spatial";
+import { backAtHome } from "./lib/tv";
+import { isTvDevice } from "./lib/compat";
+import { offerPhonePairingOnce, openPhonePairing, PhonePairing } from "./components/PhonePairing";
+import { isTauri } from "./platform";
 import { channelAccess } from "./lib/parental";
 import { Nav } from "./components/Nav";
 import { LiveView } from "./components/LiveView";
@@ -39,6 +43,14 @@ const PersonDialog = lazy(() => import("./components/DetailView").then((m) => ({
 const RecordingsView = lazy(() => import("./components/RecordingsView").then((m) => ({ default: m.RecordingsView })));
 
 let startupDedupeDone = false;
+
+/** Nom de l'écran affiché, pour la mémoire du focus de la télécommande. */
+function screenKey() {
+  const ui = useUi.getState();
+  if (ui.person) return "person";
+  if (ui.detailId != null) return `detail:${ui.detailId}`;
+  return `view:${ui.view}`;
+}
 
 export default function App() {
   const profile = useActiveProfile();
@@ -144,12 +156,62 @@ export default function App() {
         else if (ui.detailId) useUi.setState({ detailId: null });
         else if (player.mode === "mini" && player.channel && ui.view === "live") player.setMode("docked");
         else if (ui.view !== "live") ui.setView("live");
-        // Écran d'accueil : Retour rend la main au système (sortie de l'application sur Android).
-        else return false;
+        // Écran d'accueil : Retour rend la main au système (sortie de l'application sur Android ;
+        // sur TV, second appui pour quitter).
+        else return backAtHome((text) => ui.toast(text, "info"), t("Appuyez de nouveau sur Retour pour quitter."));
         return true;
-      }),
+      }, screenKey),
     [],
   );
+
+  // Focus à l'arrivée sur chaque écran (et retour au dernier élément visité de cet écran).
+  const detailId = useUi((s) => s.detailId);
+  const personKey = useUi((s) => s.person?.name ?? "");
+  useEffect(() => {
+    if (!profile) return;
+    const key = screenKey();
+    const timer = window.setTimeout(() => {
+      if (document.querySelector("[data-modal]")) return;
+      const layers = document.querySelectorAll(".detail-backdrop");
+      const container = hasPerson || detailId != null ? layers[layers.length - 1] ?? null : document.querySelector("main.main");
+      focusScreen(key, container);
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [view, detailId, personKey, hasPerson, profile]);
+
+  // Touches de couleur de la télécommande : raccourcis (rappelés en bas de l'écran sur TV).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tg = e.target as HTMLElement;
+      if (tg.tagName === "INPUT" || tg.tagName === "TEXTAREA" || useUi.getState().pin) return;
+      const go = (v: Parameters<ReturnType<typeof useUi.getState>["setView"]>[0]) => {
+        useUi.setState({ detailId: null, person: null });
+        useUi.getState().setView(v);
+      };
+      switch (e.key) {
+        case "ColorF0Red":
+          go("guide");
+          break;
+        case "ColorF1Green":
+          go("favorites");
+          break;
+        case "ColorF2Yellow":
+          openPhonePairing();
+          break;
+        case "ColorF3Blue":
+          go("search");
+          break;
+        default:
+          return;
+      }
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  useEffect(() => {
+    if (profile) offerPhonePairingOnce();
+  }, [profile]);
   useEffect(() => installEasterEggs(), []);
   useEffect(() => {
     useRecordings.getState().refresh();
@@ -206,6 +268,32 @@ export default function App() {
       <UpdateBanner />
       <PreviewLayer />
       <ReminderAlerts />
+      {!isTauri && <PhonePairing />}
+      {isTvDevice && <TvKeys />}
+    </div>
+  );
+}
+
+/** Rappel des touches de couleur (TV seulement, masqué en plein écran). */
+function TvKeys() {
+  return (
+    <div className="tv-keys" aria-hidden="true">
+      <span>
+        <i className="tv-key-dot red" />
+        {t("Guide")}
+      </span>
+      <span>
+        <i className="tv-key-dot green" />
+        {t("Favoris")}
+      </span>
+      <span>
+        <i className="tv-key-dot yellow" />
+        {t("Télécommande sur téléphone")}
+      </span>
+      <span>
+        <i className="tv-key-dot blue" />
+        {t("Recherche")}
+      </span>
     </div>
   );
 }

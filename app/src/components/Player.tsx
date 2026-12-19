@@ -626,6 +626,15 @@ export function Player() {
           if (!isLiveStream) return;
           goLive();
           break;
+        // Touche Info des télécommandes : titre, programme et commandes.
+        case "Info":
+          poke();
+          break;
+        // Plein écran à la télécommande : le premier OK fait apparaître les commandes masquées.
+        case "Enter":
+          if (!fullscreen || controlsVisible) return;
+          poke();
+          break;
         case "ArrowLeft":
         case "ArrowRight":
           if (!fullscreen && !compact) return;
@@ -658,7 +667,7 @@ export function Player() {
   const subtitle = media?.episode ? media.episode.title || `${sectionOf(media.item.kind).unit} ${media.episode.episode}` : playingProg ? playingProg.title : media?.item.year ? String(media.item.year) : undefined;
 
   const style: React.CSSProperties = compact
-    ? { position: "fixed", inset: 0, zIndex: 100, borderRadius: 0 }
+    ? { position: "fixed", top: 0, right: 0, bottom: 0, left: 0, zIndex: 100, borderRadius: 0 }
     : isMini
       ? { position: "fixed", right: miniPos.right, bottom: miniPos.bottom, width: MINI_W, height: (MINI_W * 9) / 16, zIndex: 50 }
       : (effective === "docked" || effective === "theater") && rect
@@ -699,7 +708,7 @@ export function Player() {
   return (
     <div
       ref={boxRef}
-      className={`player ${isMini ? "player-mini" : ""} ${compact ? "player-compact" : ""} ${controlsVisible || !clock.playing ? "show-controls" : ""} ${fullscreen ? "is-fs" : ""}`}
+      className={`player ${isMini ? "player-mini" : ""} ${compact ? "player-compact" : ""} ${controlsVisible || !clock.playing ? "show-controls" : ""} ${fullscreen ? "is-fs" : ""} ${info?.kind === "webpage" || info?.kind === "youtube" ? "has-embed" : ""}`}
       style={fullscreen ? undefined : style}
       onPointerMove={poke}
       onPointerDown={startDrag}

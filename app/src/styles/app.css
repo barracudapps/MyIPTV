@@ -660,10 +660,11 @@ html.disco body { animation: disco 1.2s linear infinite; }
 
 .youtube-wrap { position: absolute; inset: 0; z-index: 1; background: #000; }
 .youtube-wrap iframe { width: 100%; height: 100%; border: 0; }
-.player:has(.youtube-wrap) .player-controls { display: none; }
+/* `.has-embed` : même chose que :has() pour les navigateurs anciens des TV. */
+.player:has(.youtube-wrap) .player-controls, .player.has-embed .player-controls { display: none; }
 .youtube-wrap .player-center { background: radial-gradient(circle at 50% 40%, #1d2330, #000); }
-.player:has(.youtube-wrap) .player-top { z-index: 2; pointer-events: none; }
-.player:has(.youtube-wrap) .player-top button { pointer-events: auto; }
+.player:has(.youtube-wrap) .player-top, .player.has-embed .player-top { z-index: 2; pointer-events: none; }
+.player:has(.youtube-wrap) .player-top button, .player.has-embed .player-top button { pointer-events: auto; }
 
 .btn-ghost { background: rgba(255,255,255,.14); color: #fff; border: 0; min-height: 32px; padding: 0 12px; font-size: .85em; }
 
@@ -1531,3 +1532,66 @@ html[data-contrast="high"] .dim {
 .stats-table th { color: var(--text-dim); font-weight: 600; }
 .stats-table td:not(:first-child), .stats-table th:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
 .dead-list { margin: 6px 0 0; padding-left: 18px; }
+
+/* ---------- Téléviseurs ---------- */
+/* Rendu en 1280 × 720 agrandi par la TV (lib/compat.ts) : textes et cibles lisibles à 3 m.
+   Marges de sécurité (overscan) : rien d'important à moins de 2,5 % des bords. */
+html.tv .app { padding: 14px 28px 14px 24px; }
+html.tv .profile-picker { padding: 28px 40px; }
+html.tv .toasts { top: 24px; }
+/* Focus de la télécommande : anneau blanc et halo d'accent, visibles sur tous les fonds. */
+html.tv :focus-visible { outline: 3px solid #fff; outline-offset: 2px; box-shadow: 0 0 0 7px var(--accent); border-radius: calc(var(--radius) / 2); }
+html.tv input:focus-visible, html.tv select:focus-visible, html.tv textarea:focus-visible { outline-offset: 0; }
+html.tv .vod-card:focus-visible { outline: none; box-shadow: none; }
+html.tv .vod-card:focus-visible .vod-poster { outline: 3px solid #fff; box-shadow: 0 0 0 7px var(--accent), 0 12px 30px rgba(0,0,0,.5); }
+html.tv .profile:focus-visible { outline: none; box-shadow: none; }
+html.tv .nav-item:focus-visible { background: var(--accent); color: var(--accent-text); box-shadow: none; outline-offset: 0; }
+html.tv .nav-item:focus-visible svg { color: inherit; }
+/* Matériel modeste : pas de flou sur la vidéo ni d'animation coûteuse. */
+html.tv .video-blocked { filter: brightness(.12); }
+html.tv .tv-static { display: none; }
+html.tv .modal-backdrop, html.tv .detail-backdrop { background: rgba(0,0,0,.78); }
+
+/* Raccourci des touches de couleur, en bas de l'écran (TV seulement). */
+.tv-keys { display: none; }
+html.tv .tv-keys { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; position: fixed; right: 32px; bottom: 6px; z-index: 4; font-size: .78em; color: var(--text-dim); pointer-events: none; }
+html.tv .tv-keys > span { display: inline-flex; align-items: center; margin-left: 16px; }
+.tv-key-dot { display: inline-block; width: 14px; height: 10px; border-radius: 3px; margin-right: 6px; }
+.tv-key-dot.red { background: #e53935; }
+.tv-key-dot.green { background: #43a047; }
+.tv-key-dot.yellow { background: #fdd835; }
+.tv-key-dot.blue { background: #1e88e5; }
+
+/* Navigateurs sans aspect-ratio (Chromium < 88) : hauteur par marge intérieure. */
+@supports not (aspect-ratio: 1) {
+  .vod-poster { height: 0; padding-top: 150%; }
+  .shape-square .vod-poster, .vod-card.shape-square .vod-poster { padding-top: 100%; }
+  .shape-landscape .vod-poster, .vod-card.shape-landscape .vod-poster { padding-top: 56.25%; }
+  .vod-poster > .lazy-img, .vod-poster > img { position: absolute; top: 0; left: 0; }
+  .player-slot, .trailer, .layout-2 .mv-tile { position: relative; height: 0; padding-top: 56.25%; }
+  .player-slot > *, .trailer > iframe { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
+  .live-player-top .player-slot { height: 100%; padding-top: 0; width: 62%; }
+  .xp-immersive .xp-stage { height: auto; padding-top: 0; position: absolute; }
+  .detail-poster { height: 300px; }
+  .detail-poster.shape-square { height: 200px; }
+  .detail-poster.shape-landscape { height: 158px; }
+  .episode img, .episode .lazy-img.ep-still { height: 72px; }
+}
+/* Chromium < 57 (pas de grille) : rangée de tuiles de chaînes en flex (colonnes fixées par le code). */
+html.no-grid .grid-row { flex-direction: row; align-items: stretch; }
+html.no-grid .grid-row > * { flex: 1 1 0%; min-width: 0; }
+html.no-grid .grid-row > * + * { margin-top: 0; margin-left: 10px; }
+html.no-grid .multiview-grid { flex-wrap: wrap; }
+
+/* Appairage de la télécommande du téléphone (versions web et TV). */
+.pairing { display: flex; align-items: center; }
+.pairing-qr { flex: none; width: 260px; height: 260px; margin-right: 24px; padding: 8px; border-radius: var(--radius); background: #fff; }
+.pairing-qr svg { display: block; width: 100%; height: 100%; }
+.pairing-text { flex: 1; min-width: 0; }
+.pairing-text .row { margin: 12px 0; }
+.pairing-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #e5484d; vertical-align: middle; margin-right: 4px; }
+.pairing-dot.on { background: #30a46c; }
+@media (max-width: 640px) {
+  .pairing { flex-direction: column; }
+  .pairing-qr { margin: 0 0 16px; }
+}

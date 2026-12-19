@@ -8,7 +8,7 @@ export function Modal({ title, children, onClose, wide }: { title: string; child
   const ref = useRef<HTMLDivElement>(null);
   const [closing, close] = useExit(onClose);
   useEffect(() => {
-    const first = ref.current?.querySelector<HTMLElement>("input, button, select, textarea");
+    const first = ref.current?.querySelector<HTMLElement>("[data-autofocus]") ?? ref.current?.querySelector<HTMLElement>("input, button, select, textarea");
     first?.focus();
   }, []);
   return (
