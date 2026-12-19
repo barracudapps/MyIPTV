@@ -1145,6 +1145,12 @@ html[data-motion="off"] .xp-strip, html[data-motion="off"] .xp-card, html[data-m
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
   animation: pop 0.25s ease both;
 }
+/* Icône et boutons gardent leur taille quand le message passe sur plusieurs lignes (téléphone). */
+.update-banner > svg,
+.update-banner > .btn,
+.update-banner > .icon-btn {
+  flex-shrink: 0;
+}
 .update-notes {
   white-space: pre-line;
   max-height: 160px;
