@@ -1,3 +1,4 @@
+import { installCompat } from "./lib/compat";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
@@ -6,6 +7,8 @@ import { installLogBridge } from "./lib/log";
 import { installTvRemote } from "./lib/tv";
 import { loadUiLanguage } from "./lib/t";
 
+// Avant tout rendu : polyfills et marques CSS des navigateurs anciens des TV.
+installCompat();
 installLogBridge();
 installTvRemote();
 

@@ -4,6 +4,7 @@ import react from "@vitejs/plugin-react";
 import legacy from "@vitejs/plugin-legacy";
 import pkg from "./package.json";
 import type { Plugin as PostcssPlugin, Rule } from "postcss";
+import { legacyCss } from "./src/lib/legacyCss";
 
 /**
  * Version web/TV : chaque règle qui utilise `:focus-visible` est doublée d'une copie en `:focus`
@@ -35,7 +36,7 @@ export default defineConfig(({ mode }) => ({
     __WEB_BACKEND__: JSON.stringify(mode !== "production"),
     __NATIVE_BACKEND__: JSON.stringify(mode !== "web"),
   },
-  css: mode === "web" ? { postcss: { plugins: [focusVisibleFallback()] } } : undefined,
+  css: mode === "web" ? { postcss: { plugins: [focusVisibleFallback(), legacyCss()] } } : undefined,
   clearScreen: false,
   test: { environment: "jsdom", include: ["src/**/*.test.ts"] },
   // Les smart TV chargent l'app depuis le système de fichiers : chemins relatifs.

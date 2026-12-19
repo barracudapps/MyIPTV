@@ -1,5 +1,6 @@
 import { readM3uProgressive } from "../lib/m3uStream";
 import { t } from "../lib/t";
+import { newAbortController } from "../lib/compat";
 import type { Backend } from ".";
 import type { Handoff } from "../types";
 import type { Channel, Credit, PlayInfo, SourceResult, StreamKind, VodDetail, VodFacets, VodItem, VodKind, VodPage, VodQuery } from "../types";
@@ -393,13 +394,23 @@ export async function createWebBackend(): Promise<Backend> {
       // Le navigateur ne fixe ni User-Agent ni Referer : le test reflète ce que le lecteur obtiendra.
       // Pas d'en-tête Range (requête préliminaire CORS refusée par bien des serveurs) : seul le premier bloc est lu.
       const started = performance.now();
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+      // Chromium < 66 (TV Samsung 2018) : pas d'AbortController, le délai est tenu par une course.
+      const ctrl = newAbortController();
+      let late = false;
+      let timer = 0;
+      const deadline = new Promise<never>((_, reject) => {
+        timer = window.setTimeout(() => {
+          late = true;
+          ctrl?.abort();
+          reject(new Error("timeout"));
+        }, timeoutMs);
+      });
+      deadline.catch(() => undefined);
       try {
-        const r = await fetch(s.url, { signal: ctrl.signal, cache: "no-store" });
+        const r = await Promise.race([fetch(s.url, { signal: ctrl?.signal, cache: "no-store" }), deadline]);
         if (!r.ok) return { ok: false, ms: performance.now() - started, error: `HTTP ${r.status}` };
         const reader = r.body?.getReader();
-        const first = reader ? (await reader.read()).value : new Uint8Array(await r.arrayBuffer());
+        const first = reader ? (await Promise.race([reader.read(), deadline])).value : new Uint8Array(await Promise.race([r.arrayBuffer(), deadline]));
         reader?.cancel().catch(() => undefined);
         const ms = performance.now() - started;
         const playlist = (r.headers.get("content-type") ?? "").includes("mpegurl") || /\.m3u8($|\?)/i.test(s.url);
@@ -407,7 +418,7 @@ export async function createWebBackend(): Promise<Backend> {
         if (playlist && !new TextDecoder().decode(first.slice(0, 512)).includes("#EXTM3U")) return { ok: false, ms, error: "réponse qui n'est pas une playlist" };
         return { ok: true, ms };
       } catch (e) {
-        return { ok: false, ms: performance.now() - started, error: ctrl.signal.aborted ? "trop lent" : "inaccessible depuis le navigateur" };
+        return { ok: false, ms: performance.now() - started, error: late ? "trop lent" : "inaccessible depuis le navigateur" };
       } finally {
         clearTimeout(timer);
       }

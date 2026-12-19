@@ -1,3 +1,4 @@
+import { newAbortController } from "./compat";
 /** Releases GitHub de MyIPTV : comparaison de versions et lecture de la dernière publiée. */
 
 export const RELEASES_PAGE = "https://github.com/barracudapps/MyIPTV/releases/latest";
@@ -37,10 +38,10 @@ export function fromGithub(r: GithubRelease): ReleaseInfo {
 
 /** Lecture directe de l'API GitHub (version web et TV : GitHub autorise CORS). */
 export async function fetchLatestRelease(): Promise<ReleaseInfo> {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 15_000);
+  const ctrl = newAbortController();
+  const timer = setTimeout(() => ctrl?.abort(), 15_000);
   try {
-    const r = await fetch(LATEST_API, { signal: ctrl.signal, headers: { Accept: "application/vnd.github+json" } });
+    const r = await fetch(LATEST_API, { signal: ctrl?.signal, headers: { Accept: "application/vnd.github+json" } });
     if (!r.ok) throw new Error(`GitHub : HTTP ${r.status}`);
     return fromGithub(await r.json());
   } finally {
