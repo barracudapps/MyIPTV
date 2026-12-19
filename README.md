@@ -71,6 +71,12 @@ cd app && npm run typecheck && npm test                  # types et tests de l'i
 - Synchronisation Trakt par profil : lecture signalée en direct, contenus vus et reprise de lecture importés (application Trakt de l'utilisateur, connexion par code).
 - Contrôle parental : code PIN, chaînes adultes verrouillées, profils enfants filtrés par âge avec tolérance réglable, listes blanche et noire, catégories bloquées.
 - Partage en réseau local : sources, comptes, profils, thèmes et réglages copiés d'un appareil à l'autre avec une adresse et un code (chiffré, valable 10 minutes) ; envoi depuis le bureau ou Android, réception partout.
+- Contenus pour adultes rassemblés dans une catégorie « Adultes » unique, ouverte par le code parental, absente partout ailleurs (vitrines, recommandations, recherche, profils enfants).
+- Mises à jour : automatiques sur le bureau (paquets signés) et sur Android installé hors store (APK de la release vérifié : même paquet, même signature) ; annonce et marche à suivre sur TV.
+- « Continuer sur… » : reprise d'une chaîne, d'un film ou d'un épisode sur un autre appareil du réseau, chiffrée par un code du foyer.
+- Aperçu muet au survol (chaîne, bande-annonce si TMDB est configuré), dernière chaîne regardée, minuterie de mise en veille.
+- Statistiques locales : temps de visionnage, contenus et catégories préférés par profil, santé des sources, stockage.
+- Chargement progressif des grandes listes : les premières chaînes s'affichent pendant le téléchargement.
 - Navigation à la télécommande : flèches et OK, Retour (ferme l'élément ouvert, puis quitte l'application sur Android TV), CH+/CH−, lecture/pause, avance et retour rapides (30 s), stop. Touches multimédia déclarées sur Tizen, Retour webOS et Android pris en charge.
 
 ## Versionnage

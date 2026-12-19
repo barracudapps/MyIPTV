@@ -4,6 +4,20 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), ver
 
 ## [Non publié]
 
+## [0.7.0] - 2026-12-19
+
+### Ajouté
+- « Continuer sur… » : la chaîne, le film ou l'épisode reprend sur un autre appareil MyIPTV du réseau, à la même position, et « Reprendre ici » récupère ce qui joue ailleurs. Appareils trouvés automatiquement (bureau, Android) ou ajoutés par adresse (téléviseurs) ; messages chiffrés par un code du foyer, partagé avec la configuration ; contrôle parental de l'appareil qui reprend (Réglages › Réseau).
+- Aperçu au survol ou au focus de la télécommande : la chaîne se lance en petit et sans le son après un instant, ou la bande-annonce officielle d'un film quand TMDB est configuré ; une seule à la fois, coupée dès qu'on quitte la tuile, désactivable (Réglages › Lecture).
+- Statistiques (Réglages › Statistiques), calculées sur l'appareil sans rien envoyer : temps de visionnage par jour, chaînes, contenus et catégories les plus regardés par profil, santé des sources (démarrages, temps moyen, échecs, bascules, chaînes jamais démarrées), place occupée ; contrôle parental respecté.
+- Retour à la dernière chaîne regardée (bouton, touche P, PRE-CH des télécommandes Samsung) et minuterie de mise en veille (15 min à 2 h).
+
+### Amélioré
+- Chargement progressif : les chaînes s'affichent pendant le téléchargement des grandes listes (premières chaînes en 0,4 s au lieu de 3,5 s pour 50 000 chaînes à 3 Mo/s), source par source, et les directs Xtream avant les catalogues de films et séries.
+- Démarrage plus léger : code principal de 469 à 381 Ko (158 à 128 Ko compressé), dictionnaire anglais, fiche et dispositions alternatives chargés à la demande.
+- Économie d'énergie : plus de mesure du lecteur à chaque image, horloges et rafraîchissements suspendus quand l'application est cachée.
+- APK Android 25 % plus léger (sans x86 32 bits) ; cœur web optimisé par wasm-opt quand il est disponible.
+
 ## [0.6.0] - 2026-12-19
 
 ### Ajouté
