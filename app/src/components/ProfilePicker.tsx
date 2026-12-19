@@ -5,6 +5,7 @@ import { usePlayer } from "../store/player";
 import type { Profile } from "../lib/parental";
 import { Icon } from "./Icon";
 import { t } from "../lib/t";
+import { isTvDevice } from "../lib/compat";
 
 /** Écran « Qui regarde ? ». À la première ouverture, crée le profil administrateur. */
 export function ProfilePicker() {
@@ -46,8 +47,9 @@ export function ProfilePicker() {
     <div className="profile-picker">
       <h1>{t("Qui regarde ?")}</h1>
       <div className="profiles">
-        {profiles.map((p) => (
-          <button key={p.id} className="profile" onClick={() => choose(p)}>
+        {profiles.map((p, i) => (
+          // Télécommande : le premier profil est sélectionné d'emblée, OK suffit pour entrer.
+          <button key={p.id} className="profile" autoFocus={isTvDevice && i === 0} onClick={() => choose(p)}>
             <span className="avatar large" style={{ background: p.color }}>
               {p.avatar}
             </span>

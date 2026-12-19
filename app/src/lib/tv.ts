@@ -19,6 +19,8 @@ export function markFocusVisibleSupport() {
   }
 }
 
+const ARROWS: Record<number, string> = { 37: "ArrowLeft", 38: "ArrowUp", 39: "ArrowRight", 40: "ArrowDown" };
+
 export function installTvRemote() {
   markFocusVisibleSupport();
   const tizen = (window as unknown as { tizen?: TizenInput }).tizen;
@@ -36,6 +38,15 @@ export function installTvRemote() {
   window.addEventListener(
     "keydown",
     (e) => {
+      // Flèches des télécommandes rapportées « Left », « Up »… ou « Unidentified » par certains
+      // moteurs de TV : renvoyées sous leur nom standard, sinon la navigation ne les voyait pas.
+      const arrow = ARROWS[e.keyCode];
+      if (arrow && e.key !== arrow && e.isTrusted) {
+        e.preventDefault();
+        e.stopPropagation();
+        (e.target ?? window).dispatchEvent(new KeyboardEvent("keydown", { key: arrow, bubbles: true, cancelable: true }));
+        return;
+      }
       const name = map[e.keyCode];
       if (name && e.key !== name && !e.key.startsWith("Page")) {
         e.preventDefault();

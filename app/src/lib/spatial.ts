@@ -5,7 +5,7 @@
 
 type Dir = "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight";
 
-const FOCUSABLE = 'button:not([disabled]), a[href], input:not([disabled]), select, textarea, [tabindex="0"]';
+const FOCUSABLE = 'button:not([disabled]), a[href], input:not([disabled]):not([tabindex="-1"]), select, textarea, [tabindex="0"]';
 
 /**
  * Candidat atteignable : affiché, et pas à plus de deux écrans (les éléments hors de la fenêtre
@@ -154,6 +154,11 @@ export function installSpatialNavigation(onBack: () => boolean, key?: () => stri
     if (typing && (e.keyCode === 65376 || e.keyCode === 65385)) {
       e.preventDefault();
       if (!moveFocus("ArrowDown") && !moveFocus("ArrowUp")) t.blur();
+      return;
+    }
+    // OK sans rien de focalisé (démarrage, élément disparu) : le focus va d'abord sur l'écran.
+    if (e.key === "Enter" && (t === document.body || t === document.documentElement)) {
+      if (moveFocus("ArrowDown")) e.preventDefault();
       return;
     }
     if (e.key.startsWith("Arrow")) {

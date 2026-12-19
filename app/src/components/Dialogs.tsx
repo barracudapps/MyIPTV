@@ -3,6 +3,7 @@ import { checkPin, useUi } from "../store/ui";
 import { Icon } from "./Icon";
 import { useExit } from "../lib/motion";
 import { t } from "../lib/t";
+import { isTvDevice } from "../lib/compat";
 
 export function Modal({ title, children, onClose, wide }: { title: string; children: ReactNode; onClose?: () => void; wide?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -37,6 +38,21 @@ export function PinDialog() {
     setPin("");
     setError(false);
   }, [req]);
+  // Touches chiffrées de la télécommande (et du clavier) : saisie directe, sans clavier à l'écran.
+  useEffect(() => {
+    if (!req) return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement).tagName === "INPUT") return;
+      const digit = e.keyCode >= 48 && e.keyCode <= 57 ? String(e.keyCode - 48) : /^\d$/.test(e.key) ? e.key : null;
+      if (digit) {
+        e.preventDefault();
+        setPin((p) => (p + digit).slice(0, 8));
+        setError(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [req]);
   if (!req) return null;
 
   const close = (ok: boolean) => {
@@ -66,6 +82,9 @@ export function PinDialog() {
         }}
       >
         <input
+          // TV : pas de clavier à l'écran qui recouvre le pavé ; on saisit au pavé ou aux touches chiffrées.
+          readOnly={isTvDevice}
+          tabIndex={isTvDevice ? -1 : undefined}
           className={`pin-input ${error ? "shake" : ""}`}
           type="password"
           inputMode="numeric"
@@ -82,6 +101,7 @@ export function PinDialog() {
               type="button"
               key={k}
               className={`btn ${k === "OK" ? "btn-primary" : ""}`}
+              data-autofocus={isTvDevice && k === "1" ? "" : undefined}
               onClick={() => (k === "⌫" ? setPin(pin.slice(0, -1)) : k === "OK" ? submit() : press(k))}
             >
               {k}
