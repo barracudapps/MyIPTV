@@ -1,4 +1,5 @@
 import type { Channel } from "../types";
+import { yieldToMain } from "./sched";
 
 /** Qualité annoncée dans le nom (« (1080p) », « FHD », « 4K »…), en lignes. */
 export function qualityOf(name: string): number | null {
@@ -28,6 +29,17 @@ export function baseName(name: string): string {
 }
 
 const baseNames = new Map<string, string>();
+
+/**
+ * Calcule à l'avance, par lots en rendant la main, les noms nettoyés d'une grande liste : le
+ * premier regroupement de 11 000 chaînes repris du cache bloquait la TV 1,5 s d'un seul tenant.
+ */
+export async function warmBaseNames(list: Channel[], batch = 400): Promise<void> {
+  for (let i = 0; i < list.length; i += batch) {
+    for (const c of list.slice(i, i + batch)) baseName(c.name);
+    await yieldToMain();
+  }
+}
 
 function cleanName(name: string): string {
   return name

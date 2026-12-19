@@ -104,6 +104,11 @@ const now = () => Math.floor(Date.now() / 1000);
  * cœur en JavaScript ; plus large là où WebAssembly est disponible.
  */
 const PARSE_CHUNK = typeof WebAssembly === "object" ? 1 << 20 : 96 * 1024;
+/**
+ * Contenus Internet Archive demandés au plus (les plus téléchargés d'abord) sans WebAssembly :
+ * 3 000 fiches bloquaient une TV de 2018 plus de 8 s ; la configuration de la source est gardée.
+ */
+const MAX_ARCHIVE_ROWS = typeof WebAssembly === "object" ? Infinity : 800;
 /** Octets de guide (souvent compressés) transmis au cœur d'un seul tenant. */
 const EPG_FEED = typeof WebAssembly === "object" ? 256 * 1024 : 16 * 1024;
 
@@ -112,6 +117,19 @@ export async function createWebBackend(): Promise<Backend> {
   const loaded = new Map<string, Channel[]>();
   /** Sources dont des films, séries ou radios sont dans l'index du cœur. */
   const withVod = new Set<string>();
+  /**
+   * Contenus repris du cache, transmis au cœur à la première requête sur les contenus et une
+   * source à la fois : les convertir coûte plus d'une seconde par catalogue sur TV.
+   */
+  const pendingVod = new Map<string, VodItem[]>();
+  async function flushVod() {
+    for (const [id, items] of [...pendingVod]) {
+      if (!pendingVod.delete(id)) continue;
+      w.setVod(id, items);
+      withVod.add(id);
+      if (pendingVod.size) await yieldToMain();
+    }
+  }
 
   async function fetchText(url: string): Promise<string> {
     const r = await fetch(url).catch(() => {
@@ -248,7 +266,7 @@ export async function createWebBackend(): Promise<Backend> {
         };
       }
       case "archive":
-        return { channels: [], epgUrls: [], vod: w.archiveItems(await fetchJson(w.archiveSearchUrl(source.collection, source.mediatype, source.rows ?? 400)), source.content, sid, true) };
+        return { channels: [], epgUrls: [], vod: w.archiveItems(await fetchJson(w.archiveSearchUrl(source.collection, source.mediatype, Math.min(source.rows ?? 400, MAX_ARCHIVE_ROWS))), source.content, sid, true) };
       case "librivox": {
         const langs = source.languages.length ? source.languages.slice(0, 6) : [undefined];
         const vod: VodItem[] = [];
@@ -340,6 +358,7 @@ export async function createWebBackend(): Promise<Backend> {
       if (pl.unchanged) return { channels: [], vodCounts: {}, epgUrls: [], fetchedAt: now(), hash: pl.hash, unchanged: true };
       loaded.set(source.id, pl.channels);
       // Reconstruire l'index des films coûte cher : rien à faire pour une liste sans contenus.
+      pendingVod.delete(source.id);
       if (pl.vod.length || withVod.has(source.id)) w.setVod(source.id, pl.vod);
       if (pl.vod.length) withVod.add(source.id);
       else withVod.delete(source.id);
@@ -348,7 +367,7 @@ export async function createWebBackend(): Promise<Backend> {
     },
     adoptSource(id, channels, vod) {
       loaded.set(id, channels);
-      if (vod?.length) (w.setVod(id, vod), withVod.add(id));
+      if (vod?.length) pendingVod.set(id, vod);
     },
     async previewSource(source) {
       const pl = await fetchSource(source);
@@ -358,6 +377,7 @@ export async function createWebBackend(): Promise<Backend> {
     },
     async removeSource(id) {
       loaded.delete(id);
+      pendingVod.delete(id);
       if (withVod.delete(id)) w.setVod(id, []);
       jellyfinUsers.delete(id);
     },
@@ -417,18 +437,23 @@ export async function createWebBackend(): Promise<Backend> {
       return [];
     },
     async vodByTmdb(ids) {
+      await flushVod();
       return w.vodByTmdb(ids);
     },
     async vodQuery(q) {
+      await flushVod();
       return w.vodQuery(q);
     },
     async vodFacets(kind, prefs, adult) {
+      await flushVod();
       return w.vodFacets(kind, prefs, adult);
     },
     async vodSearch(text, field, prefs, adult, perKind) {
+      await flushVod();
       return w.vodSearch(text, field, prefs, adult, perKind);
     },
     async vodDetail(id, keys) {
+      await flushVod();
       const cached = details.get(id);
       if (cached) return cached;
       const item = w.vodItem(id);
@@ -472,6 +497,7 @@ export async function createWebBackend(): Promise<Backend> {
       return d;
     },
     async person(name, tmdbId, keys) {
+      await flushVod();
       const items = w.vodWithPerson(name);
       const view: Awaited<ReturnType<Backend["person"]>> = { name, items, credits: [] };
       const tmdb = keys.tmdb?.trim();

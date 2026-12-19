@@ -1,4 +1,4 @@
-import { channelIds, groupChannels } from "../lib/variants";
+import { channelIds, groupChannels, warmBaseNames } from "../lib/variants";
 import { startTask } from "./activity";
 import { t, plural } from "../lib/t";
 import { withContent } from "../lib/playlists";
@@ -230,6 +230,8 @@ export const useLibrary = create<LibraryState>()((set, get) => ({
         loaded.set(s.id, r);
         if (iptvOrg(s)) claim(r);
       }
+      for (const r of loaded.values()) await warmBaseNames(r.channels);
+      if (!current()) return;
       if (loaded.size) publish(set, sources);
     }
 

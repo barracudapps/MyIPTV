@@ -7,17 +7,16 @@ import type { Channel, VodItem } from "../types";
  *
  * Le stockage d'une TV Samsung 2018 est plafonné à ~7,5 Mo pour toute l'application : chaque
  * source est rangée en une seule chaîne JSON compacte (colonnes au lieu d'objets, identifiants
- * sans le préfixe de la source, chaînes partagées désignées par leur clé), les catalogues trop
- * volumineux ne sont pas gardés, et la date de téléchargement vit dans un petit index à part :
- * une liste inchangée n'est pas réécrite.
+ * sans le préfixe de la source, chaînes partagées désignées par leur clé) encodée en UTF-8 ; les
+ * catalogues volumineux sont gardés sans leurs résumés, et une actualisation sans changement
+ * n'écrit que sa date, à part : la source n'est pas réécrite.
  */
-const DB = "myiptv-cache";
-/** Premier format, abandonné : trop volumineux pour le quota des TV. */
-const OLD_DB = "myiptv-sources";
+const DB = "myiptv-cache3";
+/** Formats précédents, abandonnés : trop volumineux pour le quota des TV. */
+const OLD_DBS = ["myiptv-sources", "myiptv-cache"];
 const STORE = "results";
-const META = "__meta__";
 /** Changer ce numéro invalide les caches d'un format précédent. */
-export const CACHE_FORMAT = 2;
+export const CACHE_FORMAT = 3;
 /** Catalogue (films, radios…) au-delà duquel il n'est pas gardé (caractères JSON). */
 const MAX_VOD_CHARS = 1_000_000;
 
@@ -47,11 +46,12 @@ let db: Promise<IDBDatabase> | null = null;
 
 function open(): Promise<IDBDatabase> {
   db ??= new Promise<IDBDatabase>((resolve, reject) => {
-    try {
-      indexedDB.deleteDatabase(OLD_DB);
-    } catch {
-      /* rien à libérer */
-    }
+    for (const old of OLD_DBS)
+      try {
+        indexedDB.deleteDatabase(old);
+      } catch {
+        /* rien à libérer */
+      }
     const req = indexedDB.open(DB, 1);
     req.onupgradeneeded = () => req.result.createObjectStore(STORE);
     req.onsuccess = () => resolve(req.result);
@@ -87,7 +87,20 @@ export function unpackChannels(p: { k: string[]; r: unknown[][] }, sourceId: str
   });
 }
 
-let meta: Record<string, MetaEntry> = {};
+/** Enregistrement d'une source : contenu en JSON encodé en UTF-8 (moitié moins de place qu'une
+ * chaîne JavaScript dès qu'un nom contient un caractère non latin). */
+interface Row {
+  f: number;
+  sig: string;
+  at: number;
+  hash?: string;
+  d: Uint8Array;
+}
+/** Date d'une actualisation sans changement, rangée à part : la source n'est pas réécrite. */
+const AT = "at:";
+
+const encoder = typeof TextEncoder === "function" ? new TextEncoder() : null;
+const decoder = typeof TextDecoder === "function" ? new TextDecoder() : null;
 
 /** Tout le cache : une seule lecture, bien plus rapide qu'une requête par source sur TV. */
 export async function readCache(): Promise<Map<string, CachedSource>> {
@@ -101,17 +114,27 @@ export async function readCache(): Promise<Map<string, CachedSource>> {
     tx.onerror = () => reject(tx.error);
     tx.onabort = () => reject(tx.error);
   });
-  const i = raw.keys.indexOf(META);
-  const m = i >= 0 ? (raw.values[i] as { format: number; entries: Record<string, MetaEntry> }) : null;
-  meta = m?.format === CACHE_FORMAT ? m.entries : {};
+  const dates = new Map<string, MetaEntry>();
+  raw.keys.forEach((k, j) => String(k).startsWith(AT) && dates.set(String(k).slice(AT.length), raw.values[j] as MetaEntry));
   const out = new Map<string, CachedSource>();
   raw.keys.forEach((k, j) => {
     const id = String(k);
-    const e = meta[id];
-    if (id === META || !e) return;
+    const row = raw.values[j] as Row;
+    if (id.startsWith(AT) || row?.f !== CACHE_FORMAT || !decoder) return;
     try {
-      const p = JSON.parse(raw.values[j] as string);
-      out.set(id, { signature: e.sig, fetchedAt: e.at, hash: e.hash, channels: unpackChannels(p.c, id), epgUrls: p.e ?? [], sharedKeys: p.s ? (p.s as string).split("\n") : [], vod: p.v, vodCounts: p.vc });
+      const p = JSON.parse(decoder.decode(row.d));
+      const later = dates.get(id);
+      const fresh = later && later.sig === row.sig && later.at > row.at ? later : null;
+      out.set(id, {
+        signature: row.sig,
+        fetchedAt: fresh ? fresh.at : row.at,
+        hash: fresh ? fresh.hash : row.hash,
+        channels: unpackChannels(p.c, id),
+        epgUrls: p.e ?? [],
+        sharedKeys: p.s ? (p.s as string).split("\n") : [],
+        vod: p.v ?? undefined,
+        vodCounts: p.vc,
+      });
     } catch {
       /* enregistrement illisible : la source sera rechargée */
     }
@@ -132,36 +155,21 @@ function write(fn: (s: IDBObjectStore) => void): Promise<void> {
   );
 }
 
-let metaTimer: ReturnType<typeof setTimeout> | undefined;
-/** Index des dates écrit une fois par rafale d'actualisations. */
-function saveMetaSoon() {
-  clearTimeout(metaTimer);
-  metaTimer = setTimeout(() => void write((s) => s.put({ format: CACHE_FORMAT, entries: meta }, META)).catch(() => undefined), 3000);
-}
-
 /** Range le résultat d'une source ; `content: false` ne met à jour que sa date (contenu inchangé). */
 export function putCache(id: string, value: CachedSource, content = true): Promise<void> {
-  const entry: MetaEntry = { sig: value.signature, at: value.fetchedAt, hash: value.hash };
-  if (!content) {
-    if (meta[id]) (meta[id] = entry), saveMetaSoon();
-    return Promise.resolve();
-  }
-  const vodText = value.vod?.length ? JSON.stringify(value.vod) : "null";
-  // Catalogue trop gros pour le quota : il sera rechargé à chaque lancement.
+  if (!encoder) return Promise.resolve();
+  if (!content) return write((s) => s.put({ sig: value.signature, at: value.fetchedAt, hash: value.hash } as MetaEntry, AT + id)).catch(() => undefined);
+  let vodText = value.vod?.length ? JSON.stringify(value.vod) : "null";
+  // Catalogue volumineux : gardé sans les résumés (la fiche les relit à la source), ou pas du
+  // tout s'il dépasse encore (rechargé alors à chaque lancement).
+  if (vodText.length > MAX_VOD_CHARS) vodText = JSON.stringify(value.vod!.map(({ plot: _p, ...i }) => i));
   if (vodText.length > MAX_VOD_CHARS) return deleteCache([id]);
   const text = `{"c":${JSON.stringify(packChannels(value.channels))},"e":${JSON.stringify(value.epgUrls)},"s":${JSON.stringify(value.sharedKeys.join("\n"))},"v":${vodText},"vc":${JSON.stringify(value.vodCounts ?? {})}}`;
-  return write((s) => s.put(text, id)).then(
-    () => {
-      meta[id] = entry;
-      saveMetaSoon();
-    },
-    () => undefined,
-  );
+  const row: Row = { f: CACHE_FORMAT, sig: value.signature, at: value.fetchedAt, hash: value.hash, d: encoder.encode(text) };
+  return write((s) => (s.put(row, id), s.delete(AT + id))).catch(() => undefined);
 }
 
 export function deleteCache(ids: string[]): Promise<void> {
   if (!ids.length) return Promise.resolve();
-  for (const id of ids) delete meta[id];
-  saveMetaSoon();
-  return write((s) => ids.forEach((id) => s.delete(id))).catch(() => undefined);
+  return write((s) => ids.forEach((id) => (s.delete(id), s.delete(AT + id)))).catch(() => undefined);
 }
