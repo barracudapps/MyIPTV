@@ -25,26 +25,38 @@ pub fn age_from_rating(raw: &str) -> Option<u8> {
 }
 
 /// Mots qui, isolés, désignent un contenu pour adultes (comparés mot à mot, sans accents).
-const ADULT_WORDS: &[&str] = &[
-    // Mentions génériques, en plusieurs langues.
-    "xxx", "nsfw", "porn", "porno", "pornographic", "pornografia", "pornographie", "hentai", "erotic", "erotica", "erotique", "erotiques",
-    "erotik", "erotico", "erotica", "erotici", "eroticos", "erotyka", "erotisch", "sexy", "adult", "adults", "adulte", "adultes", "adulto",
-    "adultos", "adulti", "adulta", "erwachsene", "volwassenen", "18+", "+18", "x-rated", "softcore", "hardcore",
-    // Marques de chaînes pour adultes.
-    "playboy", "hustler", "brazzers", "dorcel", "penthouse", "babestation", "redlight", "pinkx", "colmax", "xtsy", "vivid",
-];
+fn adult_word(w: &str) -> bool {
+    matches!(
+        w,
+        // Mentions génériques, en plusieurs langues.
+        "xxx" | "nsfw" | "porn" | "porno" | "pornographic" | "pornografia" | "pornographie" | "hentai" | "erotic" | "erotica" | "erotique"
+            | "erotiques" | "erotik" | "erotico" | "erotici" | "eroticos" | "erotyka" | "erotisch" | "sexy" | "adult" | "adults" | "adulte"
+            | "adultes" | "adulto" | "adultos" | "adulti" | "adulta" | "erwachsene" | "volwassenen" | "18+" | "+18" | "x-rated" | "softcore"
+            | "hardcore"
+            // Marques de chaînes pour adultes.
+            | "playboy" | "hustler" | "brazzers" | "dorcel" | "penthouse" | "babestation" | "redlight" | "pinkx" | "colmax" | "xtsy" | "vivid"
+    )
+}
 
 /// Expressions de plusieurs mots (comparées après normalisation).
-const ADULT_PHRASES: &[&str] = &["private tv", "private hd", "pink x", "for adults", "pour adultes", "x rated", "nur fur erwachsene", "solo adultos", "per adulti", "blue hustler"];
+const ADULT_PHRASES: &[&[&str]] = &[
+    &["private", "tv"], &["private", "hd"], &["pink", "x"], &["for", "adults"], &["pour", "adultes"], &["x", "rated"], &["nur", "fur", "erwachsene"],
+    &["solo", "adultos"], &["per", "adulti"],
+];
 
 /// Écritures sans espaces entre les mots : recherchées telles quelles.
 const ADULT_SCRIPTS: &[&str] = &["для взрослых", "взрослые", "эротик", "эротич", "порно", "шалун", "成人", "アダルト", "성인", "للكبار", "סקס", "เรทอาร์"];
 
-/// Expressions trompeuses retirées avant l'analyse (« Adult Swim », radio « Adult Contemporary »…).
-const NOT_ADULT: &[&str] = &[
-    "adult swim", "young adult", "young adults", "adult education", "adult contemporary", "adult learning", "adult animation", "adult alternative",
-    "adulting", "jeunes adultes", "jovenes adultos", "vivid seats",
+/// Expressions trompeuses ignorées (« Adult Swim », radio « Adult Contemporary »…).
+const NOT_ADULT: &[&[&str]] = &[
+    &["adult", "swim"], &["young", "adult"], &["young", "adults"], &["adult", "education"], &["adult", "contemporary"], &["adult", "learning"],
+    &["adult", "animation"], &["adult", "alternative"], &["jeunes", "adultes"], &["jovenes", "adultos"], &["vivid", "seats"],
 ];
+
+/// Positions où commence l'expression `phrase` dans `words`.
+fn phrase_at<'a>(words: &'a [&str], phrase: &'a [&str]) -> impl Iterator<Item = usize> + 'a {
+    (0..(words.len() + 1).saturating_sub(phrase.len())).filter(move |&i| words[i..i + phrase.len()] == *phrase)
+}
 
 /// Texte en minuscules, sans accents latins courants, ponctuation remplacée par des espaces
 /// (« + » et « - » gardés pour « 18+ » et « x-rated »), entouré d'espaces.
@@ -70,18 +82,27 @@ fn normalize(raw: &str) -> String {
     out
 }
 
-/// Vrai si le texte contient une mention adulte, mot entier ou expression.
+/// Vrai si le texte contient une mention adulte, mot entier ou expression. Appelée pour
+/// chaque chaîne de listes qui en comptent des dizaines de milliers : un seul découpage, sans
+/// allocation par mot.
 fn mentions_adult(text: &str) -> bool {
     if text.trim().is_empty() {
         return false;
     }
-    let mut hay = normalize(text);
-    for n in NOT_ADULT {
-        hay = hay.replace(&format!(" {n} "), " ");
+    let hay = normalize(text);
+    if !hay.is_ascii() && ADULT_SCRIPTS.iter().any(|p| hay.contains(p)) {
+        return true;
     }
-    // Mots entiers ; « 18+ » et « +18 » aussi collés à un mot (« Kino18+ »).
-    let words_hit = hay.split_whitespace().any(|w| ADULT_WORDS.contains(&w) || w.ends_with("18+") || (w.starts_with("+18") && w.len() == 3));
-    words_hit || ADULT_PHRASES.iter().any(|p| hay.contains(&format!(" {p} "))) || ADULT_SCRIPTS.iter().any(|p| hay.contains(p))
+    let words: Vec<&str> = hay.split_whitespace().collect();
+    let mut ignored = vec![false; words.len()];
+    for n in NOT_ADULT {
+        for i in phrase_at(&words, n) {
+            ignored[i..i + n.len()].iter_mut().for_each(|x| *x = true);
+        }
+    }
+    // Mots entiers ; « 18+ » aussi collé à un mot (« Kino18+ »).
+    let word_hit = words.iter().zip(&ignored).any(|(w, ign)| !ign && (adult_word(w) || w.ends_with("18+")));
+    word_hit || ADULT_PHRASES.iter().any(|p| phrase_at(&words, p).next().is_some())
 }
 
 /// Vrai si le nom ou le groupe (catégorie) indique un contenu réservé aux adultes.
