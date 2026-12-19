@@ -166,7 +166,9 @@ pub fn vod_items(acc: &XtreamAccount, source_id: &str, categories: &Value, strea
                         source_id: source_id.into(),
                         kind: Some(VodKind::Movie),
                         languages: crate::lang::detect(&raw, category.as_deref(), None, None),
-                        adult: v.get("is_adult").and_then(as_u64) == Some(1) || crate::parental::is_adult(&raw, category.as_deref()),
+                        adult: v.get("is_adult").and_then(as_u64) == Some(1)
+                            || crate::parental::is_adult(&raw, category.as_deref())
+                            || names(v.get("genre")).iter().any(|g| crate::parental::is_adult(g, None)),
                         title: parsed.title,
                         year: year_of(v).or(parsed.year),
                         raw_name: raw,
@@ -207,7 +209,7 @@ pub fn series_items(acc: &XtreamAccount, source_id: &str, categories: &Value, se
                         source_id: source_id.into(),
                         kind: Some(VodKind::Series),
                         languages: crate::lang::detect(&raw, category.as_deref(), None, None),
-                        adult: crate::parental::is_adult(&raw, category.as_deref()),
+                        adult: crate::parental::is_adult(&raw, category.as_deref()) || names(v.get("genre")).iter().any(|g| crate::parental::is_adult(g, None)),
                         title: parsed.title,
                         year: year_of(v).or(parsed.year),
                         raw_name: raw,

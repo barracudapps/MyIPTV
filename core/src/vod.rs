@@ -614,6 +614,9 @@ pub struct VodQuery {
     pub sort: VodSort,
     #[serde(default)]
     pub include_adult: bool,
+    /// Catégorie « Adultes » : uniquement les contenus pour adultes (après déverrouillage).
+    #[serde(default)]
+    pub adult_only: bool,
     #[serde(default)]
     pub offset: usize,
     pub limit: Option<usize>,
@@ -647,7 +650,7 @@ pub fn query(items: &[VodItem], q: &VodQuery) -> VodPage {
     let ids: Option<HashMap<&str, usize>> = q.ids.as_ref().map(|v| v.iter().enumerate().map(|(i, s)| (s.as_str(), i)).collect());
     let mut hits: Vec<(&VodItem, u32)> = items
         .iter()
-        .filter(|i| q.include_adult || !i.adult)
+        .filter(|i| if q.adult_only { i.adult } else { q.include_adult || !i.adult })
         .filter(|i| q.kind.map_or(true, |k| i.kind == Some(k)))
         .filter(|i| q.category.as_ref().map_or(true, |c| i.category.as_ref() == Some(c)))
         .filter(|i| q.genre.as_ref().map_or(true, |g| i.genres.iter().any(|x| x.eq_ignore_ascii_case(g))))
@@ -703,6 +706,8 @@ impl Facet {
 #[serde(rename_all = "camelCase")]
 pub struct VodFacets {
     pub total: usize,
+    /// Contenus pour adultes de la section, toujours comptés à part (catégorie « Adultes »).
+    pub adult: usize,
     pub categories: Vec<Facet>,
     pub genres: Vec<Facet>,
     pub languages: Vec<Facet>,
@@ -717,6 +722,7 @@ pub fn facets(items: &[VodItem], kind: Option<VodKind>, prefs: &[String], includ
     let mut langs: HashMap<&str, usize> = HashMap::new();
     let mut countries: HashMap<&str, usize> = HashMap::new();
     let mut total = 0;
+    let adult = items.iter().filter(|i| i.adult && kind.map_or(true, |k| i.kind == Some(k))).count();
     for i in items.iter().filter(|i| kind.map_or(true, |k| i.kind == Some(k)) && (include_adult || !i.adult)) {
         total += 1;
         if let Some(c) = &i.category {
@@ -757,7 +763,7 @@ pub fn facets(items: &[VodItem], kind: Option<VodKind>, prefs: &[String], includ
     let mut countries: Vec<_> = countries.into_iter().map(|(n, c)| Facet { name: n.to_string(), count: c, label: n.to_string(), language: lang::lang_from_country(n).map(str::to_string) }).collect();
     // Pays des langues favorites d'abord, puis par nombre de contenus.
     countries.sort_by(|a, b| lang::rank(&a.language.clone().into_iter().collect::<Vec<_>>(), prefs).cmp(&lang::rank(&b.language.clone().into_iter().collect::<Vec<_>>(), prefs)).then(b.count.cmp(&a.count)));
-    VodFacets { total, categories: categories.into_iter().map(|(_, f)| f).collect(), genres, languages, countries }
+    VodFacets { total, adult, categories: categories.into_iter().map(|(_, f)| f).collect(), genres, languages, countries }
 }
 
 /// Contenus de la bibliothèque correspondant à une filmographie (TMDB ou titre + année).
@@ -872,5 +878,18 @@ mod tests {
         assert_eq!(match_filmography(&items, &[("le jour".into(), None, None)]).len(), 1);
         let mine = query(&items, &VodQuery { any_languages: Some(prefs.clone()), ..Default::default() });
         assert_eq!(mine.total, 2, "« Mes langues » exclut l'allemand");
+    }
+
+    #[test]
+    fn adult_items_live_in_their_own_category() {
+        let mut x = item("Film X", &["en"], &[], 1);
+        x.adult = true;
+        let items = vec![item("La Nuit", &["fr"], &[], 2), x];
+        let normal = query(&items, &VodQuery::default());
+        assert_eq!(normal.total, 1, "jamais mélangés au reste, même autorisés");
+        let only = query(&items, &VodQuery { adult_only: true, ..Default::default() });
+        assert_eq!(only.items[0].title, "Film X");
+        let f = facets(&items, None, &[], false);
+        assert_eq!((f.total, f.adult), (1, 1));
     }
 }

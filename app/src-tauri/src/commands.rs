@@ -41,7 +41,7 @@ struct CachedSource {
 const SOURCE_TTL: i64 = 24 * 3600;
 /// À incrémenter quand le traitement des sources change (regroupement, filtres, détection…) :
 /// le cache est alors renouvelé au lieu de resservir l'ancien résultat pendant 24 h.
-const SOURCE_CACHE_VERSION: &str = "6";
+const SOURCE_CACHE_VERSION: &str = "7";
 const EPG_TTL: u64 = 12 * 3600;
 /// Un guide disparu n'est retenté qu'au bout d'une semaine (ou sur actualisation forcée).
 const EPG_GONE_TTL: u64 = 7 * 86_400;

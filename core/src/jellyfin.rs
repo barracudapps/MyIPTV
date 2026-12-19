@@ -90,7 +90,11 @@ pub fn items(json: &Value, source_id: &str, server: &str, token: &str) -> Vec<Vo
                     let people = |types: &[&str]| -> Vec<String> {
                         it["People"].as_array().map(|p| p.iter().filter(|x| x["Type"].as_str().is_some_and(|t| types.contains(&t))).filter_map(|x| s(&x["Name"])).collect()).unwrap_or_default()
                     };
+                    let genres: Vec<String> = it["Genres"].as_array().map(|g| g.iter().filter_map(s).collect()).unwrap_or_default();
+                    // Classification « XXX »/« AO » ou genre explicite : contenu pour adultes.
+                    let adult = s(&it["OfficialRating"]).is_some_and(|r| crate::parental::is_adult_rating(&r)) || crate::parental::is_adult_media(&name, &genres);
                     Some(VodItem {
+                        adult,
                         id: format!("{source_id}:{}", stable_key(&[&id])),
                         source_id: source_id.into(),
                         kind: Some(kind),
@@ -101,7 +105,7 @@ pub fn items(json: &Value, source_id: &str, server: &str, token: &str) -> Vec<Vo
                         poster: image(server, &id, "Primary", it["ImageTags"]["Primary"].as_str(), 450),
                         backdrop: it["BackdropImageTags"].as_array().and_then(|b| b.first()).and_then(|t| image(server, &id, "Backdrop", t.as_str(), 720)),
                         category: it["Studios"].as_array().and_then(|x| x.first()).and_then(|x| s(&x["Name"])),
-                        genres: it["Genres"].as_array().map(|g| g.iter().filter_map(s).collect()).unwrap_or_default(),
+                        genres,
                         languages: languages_of(it),
                         rating: it["CommunityRating"].as_f64().map(|r| r as f32),
                         plot: s(&it["Overview"]),

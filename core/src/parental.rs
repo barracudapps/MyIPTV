@@ -24,26 +24,93 @@ pub fn age_from_rating(raw: &str) -> Option<u8> {
     digits.parse::<u8>().ok().filter(|a| *a <= 21)
 }
 
-const ADULT_HINTS: &[&str] = &["xxx", "adult", "adulte", "18+", "+18", "porn", "erotic", "érotique", "hot ", "playboy", "hustler", "brazzers", "private tv", "dorcel"];
+/// Mots qui, isolés, désignent un contenu pour adultes (comparés mot à mot, sans accents).
+const ADULT_WORDS: &[&str] = &[
+    // Mentions génériques, en plusieurs langues.
+    "xxx", "nsfw", "porn", "porno", "pornographic", "pornografia", "pornographie", "hentai", "erotic", "erotica", "erotique", "erotiques",
+    "erotik", "erotico", "erotica", "erotici", "eroticos", "erotyka", "erotisch", "sexy", "adult", "adults", "adulte", "adultes", "adulto",
+    "adultos", "adulti", "adulta", "erwachsene", "volwassenen", "18+", "+18", "x-rated", "softcore", "hardcore",
+    // Marques de chaînes pour adultes.
+    "playboy", "hustler", "brazzers", "dorcel", "penthouse", "babestation", "redlight", "pinkx", "colmax", "xtsy", "vivid",
+];
 
-/// Vrai si le nom ou le groupe indique un contenu réservé aux adultes.
+/// Expressions de plusieurs mots (comparées après normalisation).
+const ADULT_PHRASES: &[&str] = &["private tv", "private hd", "pink x", "for adults", "pour adultes", "x rated", "nur fur erwachsene", "solo adultos", "per adulti", "blue hustler"];
+
+/// Écritures sans espaces entre les mots : recherchées telles quelles.
+const ADULT_SCRIPTS: &[&str] = &["для взрослых", "взрослые", "эротик", "эротич", "порно", "шалун", "成人", "アダルト", "성인", "للكبار", "סקס", "เรทอาร์"];
+
+/// Expressions trompeuses retirées avant l'analyse (« Adult Swim », radio « Adult Contemporary »…).
+const NOT_ADULT: &[&str] = &[
+    "adult swim", "young adult", "young adults", "adult education", "adult contemporary", "adult learning", "adult animation", "adult alternative",
+    "adulting", "jeunes adultes", "jovenes adultos", "vivid seats",
+];
+
+/// Texte en minuscules, sans accents latins courants, ponctuation remplacée par des espaces
+/// (« + » et « - » gardés pour « 18+ » et « x-rated »), entouré d'espaces.
+fn normalize(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len() + 2);
+    out.push(' ');
+    for c in raw.chars().flat_map(char::to_lowercase) {
+        let c = match c {
+            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => 'a',
+            'ç' => 'c',
+            'è' | 'é' | 'ê' | 'ë' => 'e',
+            'ì' | 'í' | 'î' | 'ï' => 'i',
+            'ñ' => 'n',
+            'ò' | 'ó' | 'ô' | 'õ' | 'ö' => 'o',
+            'ù' | 'ú' | 'û' | 'ü' => 'u',
+            'ß' => 's',
+            c if c.is_alphanumeric() || c == '+' || c == '-' => c,
+            _ => ' ',
+        };
+        out.push(c);
+    }
+    out.push(' ');
+    out
+}
+
+/// Vrai si le texte contient une mention adulte, mot entier ou expression.
+fn mentions_adult(text: &str) -> bool {
+    if text.trim().is_empty() {
+        return false;
+    }
+    let mut hay = normalize(text);
+    for n in NOT_ADULT {
+        hay = hay.replace(&format!(" {n} "), " ");
+    }
+    // Mots entiers ; « 18+ » et « +18 » aussi collés à un mot (« Kino18+ »).
+    let words_hit = hay.split_whitespace().any(|w| ADULT_WORDS.contains(&w) || w.ends_with("18+") || (w.starts_with("+18") && w.len() == 3));
+    words_hit || ADULT_PHRASES.iter().any(|p| hay.contains(&format!(" {p} "))) || ADULT_SCRIPTS.iter().any(|p| hay.contains(p))
+}
+
+/// Vrai si le nom ou le groupe (catégorie) indique un contenu réservé aux adultes.
 pub fn is_adult(name: &str, group: Option<&str>) -> bool {
-    let hay = format!(" {} | {} ", name.to_lowercase(), group.unwrap_or("").to_lowercase());
-    ADULT_HINTS.iter().any(|h| hay.contains(h))
+    mentions_adult(name) || group.is_some_and(|g| g.split([';', '|', '/', ',']).any(mentions_adult))
+}
+
+/// Indicateurs explicites des listes M3U (`adult="1"`, `censored="1"`, `tvg-nsfw="true"`…).
+pub fn is_adult_flag(key: &str, value: &str) -> bool {
+    matches!(key.to_ascii_lowercase().as_str(), "adult" | "is-adult" | "is_adult" | "tvg-adult" | "censored" | "nsfw" | "tvg-nsfw" | "xxx")
+        && matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "y" | "on")
+}
+
+/// Classifications réservées aux adultes (Jellyfin, Xtream) : « XXX », « AO », « X »…
+pub fn is_adult_rating(raw: &str) -> bool {
+    matches!(raw.trim().to_ascii_uppercase().as_str(), "XXX" | "X" | "AO" | "ADULT" | "ADULTS ONLY" | "18+ X" | "R18" | "R-18" | "R18+")
 }
 
 /// Mentions propres aux films et émissions pour adultes (titres et sujets des catalogues).
-const ADULT_MEDIA_HINTS: &[&str] = &["perversion", "sexploitation", "erotica", "softcore", "hardcore", "x-rated", "x rated", "nudity", "nudist", "naturist", "porno", "sexy", "stag film", "burlesque strip", "striptease", "pin-up", "pinup"];
+const ADULT_MEDIA_HINTS: &[&str] = &["perversion", "sexploitation", "nudity", "nudist", "naturist", "stag film", "burlesque strip", "striptease", "pin-up", "pinup", "sex film"];
 
 /// Contenu de bibliothèque réservé aux adultes : titre ou sujets. En cas de doute, il est
 /// masqué (contenu adulte désactivé par défaut), mieux vaut cacher un film que l'inverse.
 pub fn is_adult_media(title: &str, subjects: &[String]) -> bool {
-    let joined = subjects.join(" | ");
-    if is_adult(title, Some(&joined)) {
+    if mentions_adult(title) || subjects.iter().any(|s| mentions_adult(s)) {
         return true;
     }
-    let hay = format!(" {} | {} ", title.to_lowercase(), joined.to_lowercase());
-    ADULT_MEDIA_HINTS.iter().any(|h| hay.contains(h)) || hay.contains(" sex ") || hay.contains(" sex,") || hay.contains("sex film")
+    let hay = normalize(&format!("{title} | {}", subjects.join(" | ")));
+    ADULT_MEDIA_HINTS.iter().any(|h| hay.contains(h)) || hay.contains(" sex ")
 }
 
 #[cfg(test)]
@@ -56,6 +123,8 @@ mod tests {
         assert!(is_adult_media("Some film", &["Erotica".into(), "1970s".into()]));
         assert!(!is_adult_media("Fear And Desire", &["Drama".into(), "War".into()]));
         assert!(!is_adult_media("Sussex Downs", &[]));
+        assert!(is_adult_media("Something", &["Pornographie".into()]));
+        assert!(!is_adult_media("Adult Swim Classics", &["Animation".into()]));
     }
     #[test]
     fn ratings() {
@@ -69,5 +138,71 @@ mod tests {
         assert!(is_adult("Chaîne XXX", None));
         assert!(is_adult("Film", Some("Adult 18+")));
         assert!(!is_adult("France 2", Some("Généraliste")));
+    }
+
+    #[test]
+    fn adult_channels_detected() {
+        // Groupes et catégories, en plusieurs langues et écritures.
+        for (name, group) in [
+            ("Canal 1", Some("XXX")),
+            ("Some channel", Some("Adults | VOD")),
+            ("Ch", Some("FOR ADULTS")),
+            ("Ch", Some("Pour adultes")),
+            ("Ch", Some("Erwachsene")),
+            ("Ch", Some("Solo adultos")),
+            ("Ch", Some("Для взрослых")),
+            ("Ch", Some("成人频道")),
+            ("Ch", Some("News;XXX")),
+            ("Ch", Some("NSFW")),
+            ("Kino18+", None),
+            ("Playboy TV", None),
+            ("Dorcel TV HD", None),
+            ("Private TV", None),
+            ("Brazzers TV Europe", None),
+            ("Шалун", None),
+            ("Erotik Kanal", None),
+            ("Hustler HD", Some("Premium")),
+        ] {
+            assert!(is_adult(name, group), "{name} / {group:?} devrait être adulte");
+        }
+    }
+
+    #[test]
+    fn adult_false_positives() {
+        for (name, group) in [
+            ("Adult Swim", Some("Animation")),
+            ("Cartoon Network / Adult Swim", None),
+            ("CNN International", Some("News")),
+            ("France 24", Some("Info")),
+            ("BBC News", Some("News")),
+            ("HOT 3", Some("Entertainment")),
+            ("Hot 97", Some("Music")),
+            ("Sussex TV", None),
+            ("Essex Radio", Some("Adult Contemporary")),
+            ("Middlesex Channel", None),
+            ("Canal+ Sport", None),
+            ("Sport 1+", None),
+            ("TF1 Séries Films", Some("Cinéma")),
+            ("Young Adult Books", Some("Young Adults")),
+            ("Arte", Some("Culture;Documentaire")),
+            ("Kids TV 18", Some("Kids")),
+            ("Sextant TV", None),
+            ("Pornic Infos", None),
+            ("Vividly", None),
+        ] {
+            assert!(!is_adult(name, group), "{name} / {group:?} ne devrait pas être adulte");
+        }
+    }
+
+    #[test]
+    fn adult_flags_and_ratings() {
+        assert!(is_adult_flag("adult", "1"));
+        assert!(is_adult_flag("censored", "true"));
+        assert!(!is_adult_flag("adult", "0"));
+        assert!(!is_adult_flag("tvg-id", "1"));
+        assert!(is_adult_rating("XXX"));
+        assert!(is_adult_rating("AO"));
+        assert!(!is_adult_rating("R"));
+        assert!(!is_adult_rating("TV-MA"));
     }
 }
