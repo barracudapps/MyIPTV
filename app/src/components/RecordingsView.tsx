@@ -1,3 +1,4 @@
+import { visibleInterval } from "../lib/visible";
 import { useEffect, useMemo } from "react";
 import { useRecordings } from "../store/recordings";
 import { usePlayer } from "../store/player";
@@ -33,8 +34,7 @@ export function RecordingsView() {
 
   useEffect(() => {
     refresh();
-    const t = setInterval(refresh, 5000);
-    return () => clearInterval(t);
+    return visibleInterval(refresh, 5000);
   }, [refresh]);
 
   // Contrôle parental : un enfant ne voit que les enregistrements de chaînes qui lui sont permises.

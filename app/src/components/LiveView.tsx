@@ -1,6 +1,5 @@
-import { GuideLive, ImmersiveLive, MagazineLive } from "./LiveExperiences";
 import { channelIds, displayName } from "../lib/variants";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useLibrary } from "../store/library";
 import { usePlayer } from "../store/player";
@@ -22,6 +21,11 @@ import { t, plural, locale } from "../lib/t";
 
 const ALL = "__all__";
 
+// Dispositions alternatives (et le guide qu'elles embarquent) chargées seulement si le thème les utilise.
+const ImmersiveLive = lazy(() => import("./LiveExperiences").then((m) => ({ default: m.ImmersiveLive })));
+const GuideLive = lazy(() => import("./LiveExperiences").then((m) => ({ default: m.GuideLive })));
+const MagazineLive = lazy(() => import("./LiveExperiences").then((m) => ({ default: m.MagazineLive })));
+
 export function LiveView({ scope }: { scope: "all" | "favorites" }) {
   const profile = useActiveProfile()!;
   const customThemes = useSettings((s) => s.customThemes);
@@ -29,9 +33,13 @@ export function LiveView({ scope }: { scope: "all" | "favorites" }) {
   const hasSources = useSettings((s) => s.sources.length > 0);
   // Dispositions alternatives du thème (l'écran Favoris garde la disposition classique).
   if (scope === "all" && hasSources) {
-    if (experience === "immersive") return <ImmersiveLive />;
-    if (experience === "guide") return <GuideLive />;
-    if (experience === "magazine") return <MagazineLive />;
+    const Experience = experience === "immersive" ? ImmersiveLive : experience === "guide" ? GuideLive : experience === "magazine" ? MagazineLive : null;
+    if (Experience)
+      return (
+        <Suspense fallback={<div className="empty-state small"><div className="spinner" /></div>}>
+          <Experience />
+        </Suspense>
+      );
   }
   return <ClassicLive scope={scope} />;
 }

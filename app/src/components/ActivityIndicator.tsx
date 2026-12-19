@@ -1,3 +1,4 @@
+import { visibleInterval } from "../lib/visible";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { useActivity, type Task } from "../store/activity";
 import { useRecordings } from "../store/recordings";
@@ -48,8 +49,7 @@ export function ActivityButton() {
   const pendingRecs = useRecordings((s) => s.list.some((r) => r.status === "recording" || r.status === "scheduled"));
   useEffect(() => {
     if (!pendingRecs) return;
-    const t = setInterval(() => void useRecordings.getState().refresh().catch(() => undefined), 30_000);
-    return () => clearInterval(t);
+    return visibleInterval(() => void useRecordings.getState().refresh().catch(() => undefined), 30_000);
   }, [pendingRecs]);
 
   useLayoutEffect(() => {

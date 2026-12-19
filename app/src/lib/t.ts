@@ -3,7 +3,6 @@
  * clés : `t("Ma liste")` renvoie la traduction de la langue choisie, ou le français
  * quand elle manque. Variables : `t("{n} chaînes", { n: 12 })`.
  */
-import { EN } from "../i18n/en";
 
 export type UiLanguage = "fr" | "en";
 
@@ -48,7 +47,16 @@ export function setUiLanguage(lang: UiLanguage) {
   location.reload();
 }
 
-const DICTS: Record<UiLanguage, Record<string, string> | null> = { fr: null, en: EN };
+/** Dictionnaire de la langue choisie ; le français (langue du code) n'en a pas besoin. */
+const DICTS: Record<UiLanguage, Record<string, string> | null> = { fr: null, en: null };
+
+/**
+ * Charge le dictionnaire de la langue de l'interface avant le premier affichage : il n'est
+ * plus dans le code principal (80 Ko de moins au démarrage pour l'interface en français).
+ */
+export async function loadUiLanguage(): Promise<void> {
+  if (current === "en" && !DICTS.en) DICTS.en = (await import("../i18n/en")).EN;
+}
 
 /**
  * Un même mot français peut demander deux traductions (« Enregistrer » : sauvegarder ou

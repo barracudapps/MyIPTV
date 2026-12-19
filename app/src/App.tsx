@@ -13,7 +13,6 @@ import { Player } from "./components/Player";
 import { PinDialog, Toasts } from "./components/Dialogs";
 import { VodView } from "./components/VodView";
 import { useRecordings } from "./store/recordings";
-import { DetailView, PersonDialog } from "./components/DetailView";
 import { FunLayer, Mascot } from "./components/Mascot";
 import { installEasterEggs } from "./lib/fun";
 import { preloadEngines } from "./lib/engines";
@@ -31,6 +30,9 @@ const SearchView = lazy(() => import("./components/SearchView").then((m) => ({ d
 const SourcesView = lazy(() => import("./components/SourcesView").then((m) => ({ default: m.SourcesView })));
 const SettingsView = lazy(() => import("./components/SettingsView").then((m) => ({ default: m.SettingsView })));
 const MultiView = lazy(() => import("./components/MultiView").then((m) => ({ default: m.MultiView })));
+// Fiche et filmographie : chargées à la première ouverture d'un contenu.
+const DetailView = lazy(() => import("./components/DetailView").then((m) => ({ default: m.DetailView })));
+const PersonDialog = lazy(() => import("./components/DetailView").then((m) => ({ default: m.PersonDialog })));
 const RecordingsView = lazy(() => import("./components/RecordingsView").then((m) => ({ default: m.RecordingsView })));
 
 let startupDedupeDone = false;
@@ -39,6 +41,8 @@ export default function App() {
   const profile = useActiveProfile();
   const custom = useSettings((s) => s.customThemes);
   const view = useUi((s) => s.view);
+  const hasDetail = useUi((s) => s.detailId != null);
+  const hasPerson = useUi((s) => s.person != null);
   const sourcesKey = useSettings((s) => s.sources.map((x) => x.id + x.enabled).join());
 
   useEffect(() => applyTheme(profile ? themeFor(profile, custom) : BUILTIN_THEMES[0]), [profile, custom]);
@@ -185,8 +189,10 @@ export default function App() {
         </Suspense>
       </main>
       <Player />
-      <DetailView />
-      <PersonDialog />
+      <Suspense fallback={null}>
+        {hasDetail && <DetailView />}
+        {hasPerson && <PersonDialog />}
+      </Suspense>
       <Mascot />
       <FunLayer />
       <PinDialog />

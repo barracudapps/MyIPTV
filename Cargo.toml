@@ -6,3 +6,4 @@ members = ["core", "app/src-tauri"]
 lto = true
 codegen-units = 1
 strip = true
+

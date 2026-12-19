@@ -1,3 +1,4 @@
+import { visibleInterval } from "./visible";
 import { useEffect, useMemo, useState } from "react";
 import { useLibrary } from "../store/library";
 import { useActiveProfile, useSettings } from "../store/settings";
@@ -47,8 +48,7 @@ export async function unlockAdult(): Promise<boolean> {
 export function useNow(ms = 30_000) {
   const [now, setNow] = useState(nowSec);
   useEffect(() => {
-    const t = setInterval(() => setNow(nowSec()), ms);
-    return () => clearInterval(t);
+    return visibleInterval(() => setNow(nowSec()), ms);
   }, [ms]);
   return now;
 }

@@ -1,3 +1,4 @@
+import { visibleInterval } from "../lib/visible";
 import { useEffect, useMemo, useState } from "react";
 import { useActiveProfile, useSettings } from "../store/settings";
 import { useUi } from "../store/ui";
@@ -184,11 +185,10 @@ function Body({ kind, color }: { kind: MascotKind; color: string }) {
 export function MascotFigure({ mood, color, kind = "zapi", size = 72 }: { mood: MascotMood; color: string; kind?: MascotKind; size?: number }) {
   const [blink, setBlink] = useState(false);
   useEffect(() => {
-    const timer = setInterval(() => {
+    return visibleInterval(() => {
       setBlink(true);
       setTimeout(() => setBlink(false), 140);
     }, 3800 + Math.random() * 2000);
-    return () => clearInterval(timer);
   }, []);
   return (
     <svg className={`mascot-svg mood-${mood} mascot-${kind}`} width={size} height={size} viewBox="-6 0 106 100" aria-hidden="true">
@@ -228,8 +228,7 @@ export function Mascot() {
   // Une astuce de temps en temps (mode bavard seulement), jamais pendant la lecture plein écran.
   useEffect(() => {
     if (f.chattiness !== "chatty") return;
-    const timer = setInterval(() => !document.fullscreenElement && say(randomTip(), "think", 2), 4 * 60_000);
-    return () => clearInterval(timer);
+    return visibleInterval(() => !document.fullscreenElement && say(randomTip(), "think", 2), 4 * 60_000);
   }, [f.chattiness]);
 
   useEffect(() => {

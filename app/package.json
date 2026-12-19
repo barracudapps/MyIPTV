@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "build:web": "npm run wasm && npm run wasm:js && tsc --noEmit && vite build --mode web --outDir dist-web",
-    "wasm": "cargo build -p iptv-core --features wasm --target wasm32-unknown-unknown --release --manifest-path ../core/Cargo.toml && wasm-bindgen --target web --out-dir src/wasm --out-name iptv_core ../target/wasm32-unknown-unknown/release/iptv_core.wasm",
+    "wasm": "cargo build -p iptv-core --features wasm --target wasm32-unknown-unknown --release --manifest-path ../core/Cargo.toml && wasm-bindgen --target web --out-dir src/wasm --out-name iptv_core ../target/wasm32-unknown-unknown/release/iptv_core.wasm && sh ../scripts/wasm-opt.sh src/wasm/iptv_core_bg.wasm",
     "typecheck": "tsc --noEmit",
     "tauri": "tauri",
     "preview:web": "vite preview --outDir dist-web --port 4173",

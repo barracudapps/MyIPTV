@@ -1,3 +1,4 @@
+import { visibleInterval } from "../lib/visible";
 import { displayName } from "../lib/variants";
 import { scrobble } from "../lib/trakt";
 import { CastBar, CastDialog } from "./CastDialog";
@@ -227,15 +228,31 @@ export function Player() {
 
   useLayoutEffect(() => {
     if (effective !== "docked" && effective !== "theater") return;
-    let raf = 0;
+    // Position de l'emplacement du lecteur : suivie par observateurs (taille, défilement, fenêtre)
+    // plutôt qu'à chaque image ; un contrôle lent rattrape les autres changements de mise en page.
+    const slotOf = () => (effective === "theater" ? document.querySelector("main.main") : document.getElementById("player-slot"));
+    let observed: Element | null = null;
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => update()) : null;
     const update = () => {
-      const slot = effective === "theater" ? document.querySelector("main.main") : document.getElementById("player-slot");
+      const slot = slotOf();
+      if (slot !== observed) {
+        if (observed) ro?.unobserve(observed);
+        if (slot) ro?.observe(slot);
+        observed = slot;
+      }
       const r = slot?.getBoundingClientRect() ?? null;
       setRect((prev) => (prev && r && prev.x === r.x && prev.y === r.y && prev.width === r.width && prev.height === r.height ? prev : r));
-      raf = requestAnimationFrame(update);
     };
     update();
-    return () => cancelAnimationFrame(raf);
+    addEventListener("resize", update);
+    document.addEventListener("scroll", update, true);
+    const stopSlow = visibleInterval(update, 250);
+    return () => {
+      ro?.disconnect();
+      removeEventListener("resize", update);
+      document.removeEventListener("scroll", update, true);
+      stopSlow();
+    };
   }, [effective]);
 
   const refreshTracks = useCallback(() => {

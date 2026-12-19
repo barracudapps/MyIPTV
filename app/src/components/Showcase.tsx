@@ -1,3 +1,4 @@
+import { visibleInterval } from "../lib/visible";
 import { useEffect, useState } from "react";
 import { getBackend } from "../platform";
 import { useLibrary } from "../store/library";
@@ -55,8 +56,7 @@ export function Showcase({ kind, genres, part }: { kind: VodKind; genres: string
 
   useEffect(() => {
     if (featured.length < 2) return;
-    const timer = setInterval(() => setIndex((i) => (i + 1) % featured.length), HERO_MS);
-    return () => clearInterval(timer);
+    return visibleInterval(() => setIndex((i) => (i + 1) % featured.length), HERO_MS);
   }, [featured]);
 
   const hero = profile.kind === "child" || part !== "hero" ? undefined : featured[index];
