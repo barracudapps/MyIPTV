@@ -23,7 +23,7 @@ const CH_COL = 190;
 const HOURS = 24;
 
 export function GuideView() {
-  const all = useVisibleChannels();
+  const all = useVisibleChannels({ adult: "exclude" });
   const epgStats = useLibrary((s) => s.epgStats);
   const epgLoading = useLibrary((s) => s.epgLoading);
   const ensure = useLibrary((s) => s.ensureProgrammes);

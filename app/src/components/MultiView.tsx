@@ -157,7 +157,7 @@ function Tile({ index, channel, hearing }: { index: number; channel: Channel; he
 }
 
 function EmptyTile({ index }: { index: number }) {
-  const channels = useVisibleChannels();
+  const channels = useVisibleChannels({ adult: "exclude" });
   const [query, setQuery] = useState("");
   const list = useMemo(() => {
     const q = query.trim().toLowerCase();

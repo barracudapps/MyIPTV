@@ -45,7 +45,9 @@ export function SearchView() {
   const epgVersion = useLibrary((s) => s.epgVersion);
   const libraryVersion = useLibrary((s) => s.libraryVersion);
   const profile = useActiveProfile()!;
-  const includeAdult = useSettings((s) => s.parental.adultEnabled) && profile.kind !== "child";
+  // Contenus adultes dans la recherche seulement après saisie du code parental.
+  const adultUnlocked = useUi((s) => s.adultUnlocked);
+  const includeAdult = useSettings((s) => s.parental.adultEnabled) && profile.kind !== "child" && adultUnlocked;
   const [field, setField] = useState<Field>("all");
   const [hits, setHits] = useState<{ ch: Channel; p: Programme }[]>([]);
   const [vod, setVod] = useState<Partial<Record<VodKind, VodPage>>>({});
@@ -187,7 +189,9 @@ function Browse() {
   const profile = useActiveProfile()!;
   const counts = useLibrary((s) => s.vodCounts);
   const version = useLibrary((s) => s.libraryVersion);
-  const includeAdult = useSettings((s) => s.parental.adultEnabled) && profile.kind !== "child";
+  // Contenus adultes dans la recherche seulement après saisie du code parental.
+  const adultUnlocked = useUi((s) => s.adultUnlocked);
+  const includeAdult = useSettings((s) => s.parental.adultEnabled) && profile.kind !== "child" && adultUnlocked;
   const [facets, setFacets] = useState<Partial<Record<VodKind, VodFacets>>>({});
 
   useEffect(() => {

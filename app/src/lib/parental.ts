@@ -139,9 +139,26 @@ export function channelAccess(p: Profile, ch: Channel, adult: AdultContext): Acc
   return { ok: true };
 }
 
-/** Chaînes bloquées et contenus adultes non autorisés : masqués (le verrou ne concerne que l'adulte autorisé). */
-export function channelVisible(p: Profile, ch: Channel, adultEnabled: boolean): boolean {
-  if (ch.adult) return adultEnabled && p.kind !== "child";
+/** Catégorie unique qui rassemble toutes les chaînes pour adultes, quel que soit leur groupe d'origine. */
+export const ADULT_GROUP = "__adult__";
+
+/** Groupes d'affichage d'une chaîne : la catégorie « Adultes » remplace ceux d'une chaîne adulte. */
+export function channelGroups(ch: Channel): string[] {
+  if (ch.adult) return [ADULT_GROUP];
+  return (ch.group ?? "Sans catégorie").split(";").map((g) => g.trim()).filter(Boolean);
+}
+
+/** Contenus adultes autorisés pour ce profil (catégorie « Adultes » proposée, encore verrouillée ou non). */
+export function adultAllowed(p: Profile, adultEnabled: boolean): boolean {
+  return adultEnabled && p.kind !== "child";
+}
+
+/**
+ * Chaînes bloquées et contenus adultes : masqués. Une chaîne adulte n'apparaît qu'une fois
+ * le code parental saisi (`adultUnlocked`), jamais pour un profil enfant.
+ */
+export function channelVisible(p: Profile, ch: Channel, adultEnabled: boolean, adultUnlocked = false): boolean {
+  if (ch.adult) return adultAllowed(p, adultEnabled) && adultUnlocked;
   return p.kind !== "child" || channelAccess(p, ch, { enabled: false, unlocked: false }).ok;
 }
 

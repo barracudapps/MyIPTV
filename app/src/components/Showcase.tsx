@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { getBackend } from "../platform";
 import { useLibrary } from "../store/library";
-import { useActiveProfile, useSettings } from "../store/settings";
+import { useActiveProfile } from "../store/settings";
 import { useUi } from "../store/ui";
 import { langQuery } from "./Filters";
 import { openItem, VodRow } from "./VodView";
@@ -19,8 +19,8 @@ const HERO_MS = 9000;
  */
 export function Showcase({ kind, genres, part }: { kind: VodKind; genres: string[]; part: "hero" | "rows" }) {
   const profile = useActiveProfile()!;
-  const adultEnabled = useSettings((s) => s.parental.adultEnabled);
-  const includeAdult = adultEnabled && profile.kind !== "child";
+  // Vitrine : jamais de contenu pour adultes, même déverrouillé.
+  const includeAdult = false;
   const langFilter = useUi((s) => s.langFilter);
   const version = useLibrary((s) => s.libraryVersion);
   const [featured, setFeatured] = useState<VodItem[]>([]);

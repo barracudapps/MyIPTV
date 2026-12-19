@@ -1,3 +1,4 @@
+import { unlockAdult } from "../lib/hooks";
 import { LazyImg } from "./LazyImg";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getBackend } from "../platform";
@@ -129,6 +130,8 @@ export function VodRow({
 export function useItemsByIds(ids: string[], kind?: VodKind) {
   const [items, setItems] = useState<VodItem[]>([]);
   const version = useLibrary((s) => s.libraryVersion);
+  // Historique et « Ma liste » : contenus adultes seulement après saisie du code parental.
+  const adultUnlocked = useUi((s) => s.adultUnlocked);
   const key = ids.join(",");
   useEffect(() => {
     if (!ids.length) {
@@ -136,10 +139,10 @@ export function useItemsByIds(ids: string[], kind?: VodKind) {
       return;
     }
     getBackend()
-      .then((b) => b.vodQuery({ ids, kind, preferLanguages: [], includeAdult: true, limit: 60 }))
+      .then((b) => b.vodQuery({ ids, kind, preferLanguages: [], includeAdult: adultUnlocked, limit: 60 }))
       .then((p) => setItems(p.items))
       .catch(() => setItems([]));
-  }, [key, kind, version]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [key, kind, version, adultUnlocked]); // eslint-disable-line react-hooks/exhaustive-deps
   return items;
 }
 
@@ -165,7 +168,12 @@ export function VodView({ kind }: { kind: VodKind }) {
   const meta = sectionOf(kind);
   const profile = useActiveProfile()!;
   const adultEnabled = useSettings((s) => s.parental.adultEnabled);
-  const includeAdult = adultEnabled && profile.kind !== "child";
+  // Les contenus adultes ne se mélangent jamais au reste : seulement dans la catégorie « Adultes ».
+  const includeAdult = false;
+  const adultPossible = adultEnabled && profile.kind !== "child";
+  const adultUnlocked = useUi((s) => s.adultUnlocked);
+  const [adultMode, setAdultMode] = useState(false);
+  const adultOnly = adultMode && adultPossible && adultUnlocked;
   const version = useLibrary((s) => s.libraryVersion);
   const loading = useLibrary((s) => s.loading);
   const filter = useUi((s) => s.vodFilter);
@@ -197,6 +205,7 @@ export function VodView({ kind }: { kind: VodKind }) {
     setCategory(undefined);
     setGenre(undefined);
     setCountry("");
+    setAdultMode(false);
   }, [kind]);
 
   useEffect(() => {
@@ -253,7 +262,7 @@ export function VodView({ kind }: { kind: VodKind }) {
   const favorites = useItemsByIds(profile.vodFavorites, kind);
   const recommendations = useRecommendations(kind, profile, includeAdult);
   const progress = useMemo(() => historyProgress(profile.history), [profile.history]);
-  const filtered = !!(category || genre || text || country);
+  const filtered = !!(category || genre || text || country || adultOnly);
   // Thèmes « vitrine » : bannière et rangées par genre pour les films, séries et émissions.
   const customThemes = useSettings((s) => s.customThemes);
   const showcase = !!themeFor(profile, customThemes).layout.showcase && (kind === "movie" || kind === "series" || kind === "show");
@@ -321,6 +330,16 @@ export function VodView({ kind }: { kind: VodKind }) {
           />
         )}
         <LangSelect available={facets?.languages} />
+        {adultPossible && !!facets?.adult && (
+          <button
+            className={`dd-button ${adultOnly ? "active" : ""}`}
+            aria-pressed={adultOnly}
+            onClick={async () => setAdultMode(!adultOnly && (await unlockAdult()))}
+            title={t("Contenus pour adultes, protégés par le code parental")}
+          >
+            <Icon name="lock" size={15} /> {t("Adultes")} <small>{facets.adult}</small>
+          </button>
+        )}
         {facets && facets.genres.length > 0 && <CategorySelect categories={facets.categories} value={category} onChange={setCategory} langFilter={langFilter} />}
         <Dropdown<VodSort>
           ariaLabel={t("Tri")}

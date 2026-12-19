@@ -6,7 +6,8 @@ import { useLibrary } from "../store/library";
 import { usePlayer } from "../store/player";
 import { useActiveProfile, useSettings, themeFor } from "../store/settings";
 import { useUi } from "../store/ui";
-import { useNow, useVisibleChannels } from "../lib/hooks";
+import { unlockAdult, useAdultChannelCount, useNow, useVisibleChannels } from "../lib/hooks";
+import { ADULT_GROUP, channelGroups } from "../lib/parental";
 import { current, fmtTime, normalize, nowSec } from "../lib/util";
 import type { Channel, Programme } from "../types";
 import { ChannelLogo } from "./ChannelLogo";
@@ -58,17 +59,28 @@ function ClassicLive({ scope }: { scope: "all" | "favorites" }) {
     return visible.filter((c) => channelIds(c).some((id) => fav.has(id)));
   }, [scope, visible, profile.favorites]);
 
+  const adultCount = useAdultChannelCount();
+  const adultUnlocked = useUi((s) => s.adultUnlocked);
   const groups = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const c of base) for (const g of (c.group ?? "Sans catégorie").split(";")) counts.set(g.trim(), (counts.get(g.trim()) ?? 0) + 1);
-    return [...counts.entries()].sort((a, b) => b[1] - a[1]);
-  }, [base]);
+    for (const c of base) if (!c.adult) for (const g of channelGroups(c)) counts.set(g, (counts.get(g) ?? 0) + 1);
+    const sorted = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+    // Catégorie « Adultes » unique, en fin de liste, proposée même verrouillée (le code est demandé à l'ouverture).
+    if (scope === "all" && adultCount > 0) sorted.push([ADULT_GROUP, adultCount]);
+    return sorted;
+  }, [base, scope, adultCount]);
+  const adultLocked = group === ADULT_GROUP && !adultUnlocked;
+  // Profil changé ou verrou remis : la catégorie adulte n'est plus affichée.
+  useEffect(() => {
+    if (group === ADULT_GROUP && adultCount === 0) setGroup(ALL);
+  }, [group, adultCount]);
 
   const list = useMemo(() => {
     const q = normalize(filter.trim());
     return base.filter(
       (c) =>
-        (group === ALL || (c.group ?? "Sans catégorie").split(";").some((g) => g.trim() === group)) &&
+        // Les chaînes adultes ne sortent jamais de leur catégorie (ni « Toutes », ni favoris).
+        (group === ALL ? !c.adult : channelGroups(c).includes(group)) &&
         langMatch(langFilter, profile.languages, c.languages) &&
         (!replayOnly || !!c.catchup) &&
         (!country || !!c.countries?.includes(country)) &&
@@ -184,7 +196,15 @@ function ClassicLive({ scope }: { scope: "all" | "favorites" }) {
           </>
         )}
         {layout.showGroups && groups.length > 1 && (
-          <FilterTabs items={groups.slice(0, 60).map(([g, n]) => ({ name: g, count: n, ...groupLabel(g) }))} value={group === ALL ? undefined : group} onChange={(g) => setGroup(g ?? ALL)} allLabel={t("Toutes")} />
+          <FilterTabs
+            items={[...groups.slice(0, 60), ...(groups.length > 60 && groups[groups.length - 1][0] === ADULT_GROUP ? [groups[groups.length - 1]] : [])].map(([g, n]) => ({ name: g, count: n, ...groupLabel(g) }))}
+            value={group === ALL ? undefined : group}
+            onChange={(g) => {
+              setGroup(g ?? ALL);
+              if (g === ADULT_GROUP) void unlockAdult();
+            }}
+            allLabel={t("Toutes")}
+          />
         )}
         {recent.length > 0 && (
           <div className="recent">
@@ -207,7 +227,15 @@ function ClassicLive({ scope }: { scope: "all" | "favorites" }) {
             </div>
           </div>
         )}
-        {loading && !sorted.length ? (
+        {adultLocked ? (
+          <div className="empty-state small">
+            <Icon name="lock" size={40} />
+            <p>{t("La catégorie « Adultes » est protégée par le code parental.")}</p>
+            <button className="btn btn-primary" onClick={() => void unlockAdult()}>
+              <Icon name="lock" /> {t("Déverrouiller")}
+            </button>
+          </div>
+        ) : loading && !sorted.length ? (
           <div className="empty-state small">
             <div className="spinner" /> {t("Chargement des chaînes…")}
           </div>
@@ -464,6 +492,7 @@ function ProgrammeCard({ p, label }: { p: Programme; label: string }) {
 /** Groupe « FR | Info » : drapeau et libellé « Info ». */
 function groupLabel(name: string): { label: string; language?: string } {
   const m = name.match(/^\s*[[(|]?\s*([A-Za-z]{2,3})\s*[\]):|\-]\s*(.+)$/);
+  if (name === ADULT_GROUP) return { label: `🔒 ${t("Adultes")}` };
   const code = m ? countryOrLang(m[1]) : undefined;
   return m && code ? { label: m[2], language: code } : { label: name === "Sans catégorie" ? t("Sans catégorie") : name };
 }

@@ -69,7 +69,7 @@ function useEnsureProgrammes(channels: Channel[]) {
 // ------------------------------------------------------------------ Salon (immersif)
 
 export function ImmersiveLive() {
-  const channels = useVisibleChannels();
+  const channels = useVisibleChannels({ adult: "exclude" });
   const playing = usePlayer((s) => s.channel);
   const [shown, setShown] = useState(true);
   const [index, setIndex] = useState(0);
@@ -168,7 +168,7 @@ function GuidePlaceholder() {
 // ------------------------------------------------------------------ Magazine
 
 export function MagazineLive() {
-  const channels = useVisibleChannels();
+  const channels = useVisibleChannels({ adult: "exclude" });
   const profile = useActiveProfile()!;
   const channel = usePlayer((s) => s.channel);
   // Une rangée par catégorie, les plus fournies d'abord ; les favoris en tête.

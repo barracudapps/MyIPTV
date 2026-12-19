@@ -274,7 +274,8 @@ function ChildRulesCard({ profile }: { profile: Profile }) {
   const update = (patch: Partial<typeof r>) => useSettings.getState().updateProfile(profile.id, { child: { ...r, ...patch } });
   const channels = useLibrary((s) => s.channels);
   const byId = useLibrary((s) => s.byId);
-  const groups = useMemo(() => [...new Set(channels.flatMap((c) => (c.group ?? "").split(";").map((g) => g.trim())).filter(Boolean))].sort(), [channels]);
+  // Groupes des chaînes adultes jamais listés : elles restent invisibles pour un enfant.
+  const groups = useMemo(() => [...new Set(channels.filter((c) => !c.adult).flatMap((c) => (c.group ?? "").split(";").map((g) => g.trim())).filter(Boolean))].sort(), [channels]);
   const [picker, setPicker] = useState<"whitelist" | "blacklist" | null>(null);
 
   return (
@@ -364,7 +365,7 @@ function ChannelPicker({ title, exclude, onPick, onClose }: { title: string; exc
   const [q, setQ] = useState("");
   const results = useMemo(() => {
     const n = normalize(q);
-    return channels.filter((c) => !exclude.has(c.id) && (!n || normalize(c.name).includes(n))).slice(0, 50);
+    return channels.filter((c) => !c.adult && !exclude.has(c.id) && (!n || normalize(c.name).includes(n))).slice(0, 50);
   }, [channels, q, exclude]);
   return (
     <Modal title={title} onClose={onClose}>

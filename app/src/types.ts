@@ -213,6 +213,8 @@ export interface VodQuery {
   ids?: string[];
   sort?: VodSort;
   includeAdult?: boolean;
+  /** Catégorie « Adultes » : seulement les contenus pour adultes. */
+  adultOnly?: boolean;
   offset?: number;
   limit?: number;
 }
@@ -231,6 +233,8 @@ export interface Facet {
 
 export interface VodFacets {
   total: number;
+  /** Contenus pour adultes de la section, comptés à part (catégorie « Adultes »). */
+  adult?: number;
   categories: Facet[];
   genres: Facet[];
   languages: Facet[];
