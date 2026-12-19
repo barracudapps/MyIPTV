@@ -4,6 +4,18 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), ver
 
 ## [Non publié]
 
+### Ajouté
+- Télécommande sur téléphone pour les téléviseurs et la version web : QR code affiché au premier lancement sur la TV et par la touche jaune ; la page du téléphone (GitHub Pages) passe par un relais public sans compte, chiffrée de bout en bout avec la clé du QR code. Le bureau et Android gardent leur télécommande sur le réseau local.
+- Téléviseurs : touches de couleur (rouge Guide, vert Favoris, jaune Télécommande sur téléphone, bleu Recherche) rappelées en bas de l'écran ; touche Info et premier OK en plein écran pour afficher les commandes du lecteur ; Retour sur l'écran d'accueil quitte l'application après un second appui.
+
+### Amélioré
+- Téléviseurs : interface agrandie pour une lecture à 3 m (rendu 1280 px agrandi ×1,5), marges de sécurité sur les bords, anneau de focus blanc et coloré visible sur tous les fonds.
+- Navigation à la télécommande : cibles alignées privilégiées, bas des listes atteignable, focus retrouvé au retour sur chaque écran et placé à l'ouverture d'un écran ou d'une boîte de dialogue, clavier virtuel Samsung refermé par « Terminé » sans piéger le focus.
+
+### Corrigé
+- TV Samsung 2018 (Tizen 4, Chromium 56) : grilles, espacements, affiches, couleurs et proportions de la mise en page, ignorés par ce navigateur, sont reproduits ; plus d'écran vide dû aux fonctions manquantes (ResizeObserver, AbortController).
+- Paquets TV de l'intégration continue : repli JavaScript du cœur (wasm2js) désormais inclus.
+
 ## [0.7.0] - 2026-12-19
 
 ### Ajouté
