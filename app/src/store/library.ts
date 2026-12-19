@@ -9,7 +9,7 @@ import { errorMessage, nowSec } from "../lib/util";
 import { useSettings } from "./settings";
 import { autoGuideUrls, filterEpgUrls } from "../lib/languages";
 import { isIptvOrgList, isIptvOrgSubList } from "../lib/m3uStream";
-import { CACHE_FORMAT, deleteCache, putCache, readCache, type CachedSource } from "../lib/sourceCache";
+import { channelKey, deleteCache, putCache, readCache, type CachedSource } from "../lib/sourceCache";
 import { whenIdle } from "../lib/sched";
 import { isTvDevice } from "../lib/compat";
 
@@ -108,7 +108,13 @@ function release(r: LoadedSource | undefined) {
 }
 
 function toCache(r: LoadedSource): CachedSource {
-  return { format: CACHE_FORMAT, signature: r.signature, fetchedAt: r.fetchedAt, hash: r.hash, channels: r.channels, epgUrls: r.epgUrls, shared: r.shared, vod: r.vod, vodCounts: r.vodCounts };
+  // Chaînes partagées désignées par leur clé (16 caractères) plutôt que par leur adresse.
+  const sharedKeys: string[] = [];
+  for (const u of r.shared) {
+    const o = owners.get(u);
+    if (o) sharedKeys.push(channelKey(o.id));
+  }
+  return { signature: r.signature, fetchedAt: r.fetchedAt, hash: r.hash, channels: r.channels, epgUrls: r.epgUrls, sharedKeys, vod: r.vod, vodCounts: r.vodCounts };
 }
 
 function canFetchGuides(): boolean {
@@ -204,10 +210,23 @@ export const useLibrary = create<LibraryState>()((set, get) => ({
       if (!current()) return;
       const known = new Set(all_sources.map((s) => s.id));
       void deleteCache([...cache.keys()].filter((id) => !known.has(id)));
-      for (const s of sources) {
+      const usable = sources.filter((s) => {
         const c = cache.get(s.id);
-        if (!c || loaded.has(s.id) || c.signature !== sourceSignature(s)) continue;
-        const r: LoadedSource = { signature: c.signature, channels: c.channels, shared: c.shared ?? [], epgUrls: c.epgUrls, vodCounts: c.vodCounts ?? {}, fetchedAt: c.fetchedAt, hash: c.hash, vod: c.vod };
+        return c && !loaded.has(s.id) && c.signature === sourceSignature(s);
+      });
+      // Listes iptv-org d'abord : les clés des chaînes partagées se résolvent sur leurs chaînes.
+      const byKey = new Map<string, string>();
+      for (const s of usable) if (iptvOrg(s)) for (const c of cache.get(s.id)!.channels) byKey.set(channelKey(c.id), c.url);
+      for (const s of usable) {
+        const c = cache.get(s.id)!;
+        const shared: string[] = [];
+        for (const k of c.sharedKeys) {
+          const u = byKey.get(k);
+          if (u) shared.push(u);
+        }
+        // Une chaîne partagée introuvable : la source est rechargée plutôt qu'incomplète.
+        if (shared.length < c.sharedKeys.length) continue;
+        const r: LoadedSource = { signature: c.signature, channels: c.channels, shared, epgUrls: c.epgUrls, vodCounts: c.vodCounts ?? {}, fetchedAt: c.fetchedAt, hash: c.hash, vod: c.vod };
         loaded.set(s.id, r);
         if (iptvOrg(s)) claim(r);
       }
@@ -303,7 +322,7 @@ export const useLibrary = create<LibraryState>()((set, get) => ({
             if (!current()) return;
             if (r.unchanged && before) {
               before.fetchedAt = Date.now();
-              if (web) void putCache(src.id, toCache(before));
+              if (web) void putCache(src.id, toCache(before), false);
               continue;
             }
             // Application native : les sous-listes arrivent entières, les doublons sont retirés ici.
