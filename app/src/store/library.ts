@@ -149,15 +149,20 @@ export const useLibrary = create<LibraryState>()((set, get) => ({
     // Affichage au fur et à mesure : chaque source terminée, et chaque lot de chaînes d'une
     // grande liste, est publié sans attendre les autres (au plus toutes les 600 ms).
     let lastPublish = 0;
+    let publishCost = 0;
     let publishTimer: ReturnType<typeof setTimeout> | undefined;
     const publishSoon = () => {
       if (publishTimer) return;
-      const wait = Math.max(0, lastPublish + PARTIAL_PUBLISH_MS - Date.now());
+      // Publication proportionnée à son coût : regrouper des dizaines de milliers de chaînes prend
+      // plus d'une seconde sur une TV ; à 600 ms d'intervalle le fil principal ne respirait plus.
+      const wait = Math.max(0, lastPublish + Math.max(PARTIAL_PUBLISH_MS, publishCost * 4) - Date.now());
       publishTimer = setTimeout(() => {
         publishTimer = undefined;
         if (!current()) return;
-        lastPublish = Date.now();
+        const started = Date.now();
         publish(set, sources, true);
+        lastPublish = Date.now();
+        publishCost = lastPublish - started;
       }, wait);
     };
     const worker = async () => {
