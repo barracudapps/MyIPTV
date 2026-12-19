@@ -1,4 +1,4 @@
-import type { Channel } from "../types";
+import type { Channel, VodItem } from "../types";
 
 /**
  * Résultats analysés des sources (version web et TV), rangés dans IndexedDB : au lancement les
@@ -22,6 +22,9 @@ export interface CachedSource {
   epgUrls: string[];
   /** Adresses fournies par une autre liste iptv-org. */
   shared: string[];
+  /** Films, séries, radios, livres audio… de la source. */
+  vod?: VodItem[];
+  vodCounts?: Record<string, number>;
 }
 
 let db: Promise<IDBDatabase> | null = null;

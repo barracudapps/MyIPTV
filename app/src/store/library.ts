@@ -4,7 +4,7 @@ import { t, plural } from "../lib/t";
 import { withContent } from "../lib/playlists";
 import { create } from "zustand";
 import { getBackend, isTauri } from "../platform";
-import type { Channel, EpgStats, Programme, Source } from "../types";
+import type { Channel, EpgStats, Programme, Source, VodItem } from "../types";
 import { errorMessage, nowSec } from "../lib/util";
 import { useSettings } from "./settings";
 import { autoGuideUrls, filterEpgUrls } from "../lib/languages";
@@ -45,6 +45,9 @@ const LOAD_CONCURRENCY = isTvDevice ? 3 : 6;
 const QUIET_MS = isTvDevice ? 2000 : 400;
 /** Âge au-delà duquel une source reprise du cache est actualisée en arrière-plan (version web). */
 const REFRESH_AFTER_MS = 12 * 3600 * 1000;
+/** Catalogues (Internet Archive, radios, podcasts, LibriVox) : ils changent peu, leur analyse coûte. */
+const CATALOG_REFRESH_AFTER_MS = 7 * 86400 * 1000;
+const refreshAge = (s: Source) => (s.kind === "archive" || s.kind === "radioBrowser" || s.kind === "podcasts" || s.kind === "librivox" ? CATALOG_REFRESH_AFTER_MS : REFRESH_AFTER_MS);
 let loadGeneration = 0;
 
 /** Résultat brut par source, gardé pour ne recharger que les sources nouvelles ou modifiées. */
@@ -58,6 +61,10 @@ interface LoadedSource {
   vodCounts: Record<string, number>;
   fetchedAt: number;
   hash?: string;
+  /** Contenus de la source (version web), pour le cache. */
+  vod?: VodItem[];
+  /** Repris du cache et déjà transmis au cœur. */
+  adopted?: boolean;
   error?: string;
 }
 const loaded = new Map<string, LoadedSource>();
@@ -98,6 +105,10 @@ function claim(r: LoadedSource) {
 /** Oublie les adresses fournies par une source (retirée, désactivée ou rechargée). */
 function release(r: LoadedSource | undefined) {
   if (r) for (const c of r.channels) if (owners.get(c.url) === c) owners.delete(c.url);
+}
+
+function toCache(r: LoadedSource): CachedSource {
+  return { format: CACHE_FORMAT, signature: r.signature, fetchedAt: r.fetchedAt, hash: r.hash, channels: r.channels, epgUrls: r.epgUrls, shared: r.shared, vod: r.vod, vodCounts: r.vodCounts };
 }
 
 function canFetchGuides(): boolean {
@@ -196,7 +207,7 @@ export const useLibrary = create<LibraryState>()((set, get) => ({
       for (const s of sources) {
         const c = cache.get(s.id);
         if (!c || loaded.has(s.id) || c.signature !== sourceSignature(s)) continue;
-        const r: LoadedSource = { signature: c.signature, channels: c.channels, shared: c.shared ?? [], epgUrls: c.epgUrls, vodCounts: {}, fetchedAt: c.fetchedAt, hash: c.hash };
+        const r: LoadedSource = { signature: c.signature, channels: c.channels, shared: c.shared ?? [], epgUrls: c.epgUrls, vodCounts: c.vodCounts ?? {}, fetchedAt: c.fetchedAt, hash: c.hash, vod: c.vod };
         loaded.set(s.id, r);
         if (iptvOrg(s)) claim(r);
       }
@@ -205,7 +216,8 @@ export const useLibrary = create<LibraryState>()((set, get) => ({
 
     const backend = await getBackend();
     if (!current()) return;
-    if (backend.adoptSource) for (const [id, r] of loaded) backend.adoptSource(id, r.channels);
+    // Chaînes et contenus repris du cache transmis au cœur (guide, films), une seule fois.
+    if (backend.adoptSource) for (const [id, r] of loaded) if (!r.adopted) (backend.adoptSource(id, r.channels, r.vod), (r.adopted = true));
 
     // Sources retirées ou désactivées : libérées du backend (le cache disque est conservé).
     for (const [id, r] of [...loaded]) if (!wanted.has(id)) (loaded.delete(id), release(r));
@@ -216,7 +228,7 @@ export const useLibrary = create<LibraryState>()((set, get) => ({
     // Seules les sources nouvelles ou dont la configuration a changé sont (re)chargées.
     const pending = sources.filter((s) => force || loaded.get(s.id)?.signature !== sourceSignature(s));
     // Version web : sources reprises du cache depuis trop longtemps, actualisées sans urgence.
-    const stale = web && !force ? sources.filter((s) => !pending.includes(s) && Date.now() - (loaded.get(s.id)?.fetchedAt ?? 0) > REFRESH_AFTER_MS) : [];
+    const stale = web && !force ? sources.filter((s) => !pending.includes(s) && Date.now() - (loaded.get(s.id)?.fetchedAt ?? 0) > refreshAge(s)) : [];
     if (!pending.length && !stale.length) {
       publish(set, sources);
       if (get().epgUrls.join() !== lastEpgKey) {
@@ -291,7 +303,7 @@ export const useLibrary = create<LibraryState>()((set, get) => ({
             if (!current()) return;
             if (r.unchanged && before) {
               before.fetchedAt = Date.now();
-              if (web) void putCache(src.id, { format: CACHE_FORMAT, signature: before.signature, fetchedAt: before.fetchedAt, hash: before.hash, channels: before.channels, epgUrls: before.epgUrls, shared: before.shared });
+              if (web) void putCache(src.id, toCache(before));
               continue;
             }
             // Application native : les sous-listes arrivent entières, les doublons sont retirés ici.
@@ -302,13 +314,12 @@ export const useLibrary = create<LibraryState>()((set, get) => ({
               for (const c of r.channels) if (known(c.url)) shared.push(c.url);
               else own.push(c);
             }
-            const entry: LoadedSource = { signature: sourceSignature(src), channels: own, shared, epgUrls: r.epgUrls, vodCounts: r.vodCounts ?? {}, fetchedAt: Date.now(), hash: r.hash };
+            const entry: LoadedSource = { signature: sourceSignature(src), channels: own, shared, epgUrls: r.epgUrls, vodCounts: r.vodCounts ?? {}, fetchedAt: Date.now(), hash: r.hash, vod: r.vod?.length ? r.vod : undefined, adopted: true };
             release(before);
             loaded.set(src.id, entry);
             if (iptvOrg(src)) claim(entry);
             changed = true;
-            // Seules les listes sans films ni séries sont gardées : le cœur web ne les a qu'en mémoire.
-            if (web && !Object.keys(entry.vodCounts).length) void putCache(src.id, { format: CACHE_FORMAT, signature: entry.signature, fetchedAt: entry.fetchedAt, hash: entry.hash, channels: own, epgUrls: entry.epgUrls, shared });
+            if (web) void putCache(src.id, toCache(entry));
           } catch (e) {
             // Une actualisation en échec garde les chaînes déjà connues.
             if (!before || !refresh) {

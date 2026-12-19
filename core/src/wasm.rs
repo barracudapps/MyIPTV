@@ -186,8 +186,21 @@ use crate::catalogs as cat;
 use crate::vod::{self, SearchField, VodDetail, VodItem, VodKind, VodQuery};
 
 thread_local! {
-    /// Contenus par source, et vue regroupée pour les requêtes.
-    static VOD: RefCell<(std::collections::BTreeMap<String, Vec<VodItem>>, Vec<VodItem>)> = RefCell::new(Default::default());
+    /// Contenus par source, vue regroupée pour les requêtes, et vue à refaire.
+    static VOD: RefCell<(std::collections::BTreeMap<String, Vec<VodItem>>, Vec<VodItem>, bool)> = RefCell::new(Default::default());
+}
+
+/// Vue regroupée des contenus, refaite à la première requête après un changement : la refaire à
+/// chaque source chargée coûtait 1 à 3 s par source sur TV (cœur en JavaScript).
+fn grouped<R>(f: impl FnOnce(&mut Vec<VodItem>) -> R) -> R {
+    VOD.with(|v| {
+        let mut v = v.borrow_mut();
+        if v.2 {
+            v.1 = vod::group_copies(v.0.values().flatten().cloned().collect());
+            v.2 = false;
+        }
+        f(&mut v.1)
+    })
 }
 
 fn json(text: &str) -> Result<serde_json::Value, JsValue> {
@@ -212,7 +225,7 @@ pub fn set_vod(source_id: &str, items: JsValue) -> Result<(), JsValue> {
         } else {
             v.0.insert(source_id.to_string(), items);
         }
-        v.1 = vod::group_copies(v.0.values().flatten().cloned().collect());
+        v.2 = true;
     });
     Ok(())
 }
@@ -220,14 +233,14 @@ pub fn set_vod(source_id: &str, items: JsValue) -> Result<(), JsValue> {
 #[wasm_bindgen(js_name = vodQuery)]
 pub fn vod_query(query: JsValue) -> Result<JsValue, JsValue> {
     let q: VodQuery = from_js(query)?;
-    VOD.with(|v| to_js(&vod::query(&v.borrow().1, &q)))
+    grouped(|all| to_js(&vod::query(all, &q)))
 }
 
 #[wasm_bindgen(js_name = vodFacets)]
 pub fn vod_facets(kind: Option<String>, prefer_languages: JsValue, include_adult: bool) -> Result<JsValue, JsValue> {
     let kind = kind.as_deref().map(kind_of).transpose()?;
     let prefs: Vec<String> = from_js(prefer_languages)?;
-    VOD.with(|v| to_js(&vod::facets(&v.borrow().1, kind, &prefs, include_adult)))
+    grouped(|all| to_js(&vod::facets(all, kind, &prefs, include_adult)))
 }
 
 #[wasm_bindgen(js_name = vodSearch)]
@@ -235,8 +248,7 @@ pub fn vod_search(text: &str, field: JsValue, prefer_languages: JsValue, include
     let field: SearchField = from_js(field)?;
     let prefs: Vec<String> = from_js(prefer_languages)?;
     let kinds = [VodKind::Movie, VodKind::Series, VodKind::Show, VodKind::Music, VodKind::Radio, VodKind::Podcast, VodKind::Audiobook];
-    VOD.with(|v| {
-        let all = &v.borrow().1;
+    grouped(|all| {
         let out: std::collections::HashMap<String, vod::VodPage> = kinds
             .into_iter()
             .filter_map(|k| {
@@ -253,7 +265,7 @@ pub fn vod_search(text: &str, field: JsValue, prefer_languages: JsValue, include
 /// Contenu complet (copies comprises) par identifiant, y compris une copie regroupée.
 #[wasm_bindgen(js_name = vodItem)]
 pub fn vod_item(id: &str) -> Result<JsValue, JsValue> {
-    VOD.with(|v| match vod::find_copy(&v.borrow().1, id) {
+    grouped(|all| match vod::find_copy(all, id) {
         Some(i) => to_js(i),
         None => Ok(JsValue::NULL),
     })
@@ -263,8 +275,8 @@ pub fn vod_item(id: &str) -> Result<JsValue, JsValue> {
 #[wasm_bindgen(js_name = vodEnrich)]
 pub fn vod_enrich(id: &str, detail: JsValue) -> Result<(), JsValue> {
     let d: VodDetail = from_js(detail)?;
-    VOD.with(|v| {
-        if let Some(i) = v.borrow_mut().1.iter_mut().find(|i| i.id == id) {
+    grouped(|all| {
+        if let Some(i) = all.iter_mut().find(|i| i.id == id) {
             i.cast = d.item.cast.clone();
             i.directors = d.item.directors.clone();
             i.genres = d.item.genres.clone();
@@ -278,8 +290,8 @@ pub fn vod_enrich(id: &str, detail: JsValue) -> Result<(), JsValue> {
 
 #[wasm_bindgen(js_name = vodWithPerson)]
 pub fn vod_with_person(name: &str) -> Result<JsValue, JsValue> {
-    VOD.with(|v| {
-        let items: Vec<VodItem> = vod::with_person(&v.borrow().1, name).into_iter().map(|i| VodItem { episodes: vec![], ..i.clone() }).collect();
+    grouped(|all| {
+        let items: Vec<VodItem> = vod::with_person(all, name).into_iter().map(|i| VodItem { episodes: vec![], ..i.clone() }).collect();
         to_js(&items)
     })
 }
@@ -288,8 +300,7 @@ pub fn vod_with_person(name: &str) -> Result<JsValue, JsValue> {
 #[wasm_bindgen(js_name = vodMatchCredit)]
 pub fn vod_match_credit(title: &str, year: Option<u16>, tmdb_id: Option<f64>, kind: &str) -> Result<JsValue, JsValue> {
     let kind = kind_of(kind)?;
-    VOD.with(|v| {
-        let all = &v.borrow().1;
+    grouped(|all| {
         let matched = vod::match_filmography(all, &[(title.to_string(), year, tmdb_id.map(|t| t as u64))]);
         let hit = matched.iter().find(|i| i.kind == Some(kind) || kind == VodKind::Movie).or(matched.first());
         match hit {
@@ -526,5 +537,5 @@ pub fn tmdb_person_info(json_text: &str) -> Result<JsValue, JsValue> {
 pub fn vod_by_tmdb(ids: JsValue) -> Result<JsValue, JsValue> {
     let ids: Vec<f64> = from_js(ids)?;
     let ids: Vec<u64> = ids.into_iter().map(|i| i as u64).collect();
-    VOD.with(|v| to_js(&vod::by_tmdb(&v.borrow().1, &ids)))
+    grouped(|all| to_js(&vod::by_tmdb(all, &ids)))
 }

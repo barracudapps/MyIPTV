@@ -85,6 +85,8 @@ export interface SourceResult {
   hash?: string;
   /** Contenu identique à l'empreinte fournie : le résultat précédent reste valable. */
   unchanged?: boolean;
+  /** Films, séries, radios… de la source (version web), gardés dans le cache des sources. */
+  vod?: VodItem[];
 }
 
 export interface EpgStats {

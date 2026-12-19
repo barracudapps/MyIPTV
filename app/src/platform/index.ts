@@ -101,7 +101,7 @@ export interface Backend {
   loadSource(source: Source, force: boolean, onPartial?: (p: SourcePartial) => void, options?: LoadOptions): Promise<SourceResult>;
   previewSource(source: Source): Promise<SourceResult & { risk: RiskReport }>;
   /** Chaînes d'une source reprises du cache (version web) : le guide doit pouvoir s'y rattacher. */
-  adoptSource?(id: string, channels: Channel[]): void;
+  adoptSource?(id: string, channels: Channel[], vod?: VodItem[]): void;
   removeSource(id: string, purge: boolean): Promise<void>;
   loadEpg(urls: string[], force: boolean): Promise<EpgStats>;
   programmes(channels: Channel[], from: number, to: number): Promise<Record<string, Programme[]>>;
