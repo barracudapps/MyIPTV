@@ -11,11 +11,11 @@ jobs:
   test:
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 20
           cache: npm
@@ -42,9 +42,25 @@ jobs:
             app/dist-web
             tv/build
 
-  desktop:
+  # Release créée d'abord (brouillon) : les compilations y déposent leurs fichiers sans se
+  # concurrencer, puis `publish` la rend publique quand tout est en place.
+  release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: test
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1 || \
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --draft --title "MyIPTV $TAG" --notes "Voir CHANGELOG.md."
+
+  desktop:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: release
     strategy:
       fail-fast: false
       matrix:
@@ -61,15 +77,15 @@ jobs:
           - platform: windows-latest
             args: ""
     runs-on: ${{ matrix.platform }}
-    # La release (brouillon) est créée par le job : écriture sur le contenu du dépôt.
+    # Fichiers déposés dans la release (brouillon) : écriture sur le contenu du dépôt.
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.rust-target }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 20
       - if: startsWith(matrix.platform, 'ubuntu')
@@ -108,29 +124,72 @@ jobs:
 
   android:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: test
+    needs: release
     runs-on: ubuntu-22.04
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 20
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 17
-      # Le SDK Android est déjà installé sur les machines Ubuntu de GitHub.
-      - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;27.0.12077973" < <(yes) > /dev/null'
+      # Le SDK Android est déjà installé sur les machines Ubuntu de GitHub. NDK_HOME est posé
+      # dans l'environnement des étapes suivantes (`env.ANDROID_HOME` n'existe pas dans le contexte).
+      - name: NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;27.0.12077973" > /dev/null
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
       - run: npm ci
         working-directory: app
+      # Toutes les versions doivent porter la même signature : la mise à jour intégrée le vérifie.
+      - name: Clé de signature Android
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          [ -n "$KEYSTORE" ] || { echo "::error::secret ANDROID_KEYSTORE_BASE64 absent"; exit 1; }
+          echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/myiptv.jks"
+          printf 'storeFile=%s\npassword=%s\nkeyAlias=myiptv\n' "$RUNNER_TEMP/myiptv.jks" "$PASSWORD" > app/src-tauri/gen/android/keystore.properties
       - run: npx tauri android build --apk --config src-tauri/tauri.no-updater.json
         working-directory: app
+      - name: APK dans la release
         env:
-          NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.0.12077973
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          apk=$(find app/src-tauri/gen/android/app/build/outputs/apk -name '*universal-release.apk' | head -1)
+          [ -n "$apk" ] || { echo "::error::APK signé introuvable"; find app/src-tauri/gen/android/app/build/outputs/apk -name '*.apk'; exit 1; }
+          out="MyIPTV_${TAG#v}_android.apk"
+          cp "$apk" "$out"
+          gh release upload "$TAG" "$out" --clobber -R "$GITHUB_REPOSITORY"
       - uses: actions/upload-artifact@v4
         with:
           name: myiptv-android
-          path: app/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          path: MyIPTV_*_android.apk
+
+  # Release rendue publique : `latest.json` devient visible par les applications installées
+  # (module de mise à jour) et l'APK par la mise à jour Android. Une plateforme en échec
+  # n'empêche pas les autres d'être servies ; le job en échec peut être relancé ensuite.
+  publish:
+    if: ${{ always() && startsWith(github.ref, 'refs/tags/v') && needs.release.result == 'success' }}
+    needs: [release, desktop, android]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          assets=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name')
+          echo "$assets"
+          echo "$assets" | grep -qx latest.json || { echo "::error::latest.json absent : rien à publier"; exit 1; }
+          gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false --latest

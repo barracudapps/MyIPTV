@@ -68,7 +68,24 @@ la partie publique est dans `tauri.conf.json` (`plugins.updater.pubkey`).
   lit pour signer. Sans elle, l'application est construite sans fichiers de mise à jour.
 - En intégration continue, elle est fournie par les secrets `TAURI_SIGNING_PRIVATE_KEY`
   (contenu du fichier) et `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (vide ici).
-- La release créée par le tag est un brouillon : la publier rend la mise à jour visible.
+- Le tag crée la release en brouillon, les compilations y déposent leurs fichiers, puis le job
+  `publish` la rend publique (dernière version) dès que `latest.json` est présent : sans cela,
+  l'adresse `releases/latest/download/latest.json` ne répond pas et aucune mise à jour n'est vue.
+  Une plateforme en échec se relance avec « Re-run failed jobs » : ses fichiers s'ajoutent.
+
+Android (installé hors store) : l'APK universel signé est joint à chaque release
+(`MyIPTV_X.Y.Z_android.apk`). L'application lit la dernière release, télécharge l'APK et ne
+le confie à l'installeur que s'il porte le même nom de paquet et la même signature.
+
+- Clé : `~/.tauri/myiptv-android.jks` (alias `myiptv`, mot de passe dans
+  `~/.tauri/myiptv-android.password`), hors dépôt ; en CI, secrets `ANDROID_KEYSTORE_BASE64`
+  (base64 du .jks) et `ANDROID_KEYSTORE_PASSWORD`. Perdre la clé oblige à désinstaller
+  puis réinstaller l'application.
+- Build local signé : écrire `app/src-tauri/gen/android/keystore.properties`
+  (`storeFile=…`, `password=…`, `keyAlias=myiptv`, fichier ignoré par Git).
+
+TV (Tizen, webOS) et navigateur : une application installée par paquet ne peut pas se
+remplacer seule ; elle lit la dernière release et affiche la marche à suivre.
 - Perdre la clé privée empêche toute mise à jour automatique des versions installées.
 
 Signature macOS (évite l'avertissement de Gatekeeper au premier lancement) : nécessite
