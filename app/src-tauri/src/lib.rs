@@ -9,6 +9,7 @@ mod state;
 mod stats;
 mod timeshift;
 mod transcode;
+mod update;
 
 use std::sync::Arc;
 
@@ -89,6 +90,8 @@ pub fn run() {
             remote::remote_stop,
             remote::remote_active,
             remote::remote_publish,
+            update::latest_release,
+            update::download_apk,
         ])
         .run(tauri::generate_context!())
         .expect("erreur au lancement de MyIPTV");
