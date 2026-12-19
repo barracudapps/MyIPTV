@@ -4,7 +4,15 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), ver
 
 ## [Non publié]
 
+## [0.8.1] - 2026-12-20
+
+### Corrigé
+- TV Samsung 2018 avec plus d'un millier de sources (catalogue iptv-org complet par catégorie, pays, langue, région et ville) : l'application ne répondait plus pendant plus de 10 minutes après chaque lancement. Elle répond désormais à la télécommande une dizaine de secondes après le lancement, sans blocage de plus de 3 s (jusqu'à 14 s auparavant, en continu) ; le tout premier lancement après la mise à jour, qui met les listes en cache, demande moins d'une minute. Vos sources ne changent pas.
+
 ### Amélioré
+- Version web et TV : les chaînes analysées sont gardées sur l'appareil et s'affichent dès le lancement ; les listes sont actualisées ensuite en arrière-plan (toutes les 12 h, les catalogues de films, radios et podcasts chaque semaine), quelques-unes à la fois, en pause pendant que l'on navigue, et une liste inchangée n'est pas réanalysée.
+- Sous-listes iptv-org (catégories, pays, langues, régions, villes) : leurs chaînes, identiques à celles de l'index, ne sont plus analysées ni gardées en double ; chaque source affiche toujours son nombre de chaînes et les favoris restent reconnus. Bureau et Android en profitent aussi.
+- Grandes listes et guides des programmes lus par petits morceaux sur TV, sans geler l'écran (un guide de pays bloquait 10 à 25 s) ; catalogues Internet Archive limités aux 800 contenus les plus téléchargés par collection sur les TV sans WebAssembly.
 - Téléviseurs plus réactifs : pas d'aperçu vidéo au focus par défaut (un seul décodeur, processeur modeste ; réactivable dans Réglages › Lecture), ni de neige saisonnière ou d'animation de la mascotte.
 
 ## [0.8.0] - 2026-12-19
