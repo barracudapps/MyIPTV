@@ -16,3 +16,11 @@ wasm-opt "$out/iptv_core_bg.wasm" --enable-bulk-memory --enable-sign-ext --enabl
 wasm2js "$out/lowered.wasm" -O2 -o "$out/iptv_core_bg.wasm.js"
 rm -f "$out/lowered.wasm" "$out/iptv_core_bg.wasm" "$out/iptv_core_bg.wasm.d.ts"
 sed -i.bak 's#"./iptv_core_bg.wasm"#"./iptv_core_bg.wasm.js"#' "$out/iptv_core.js" && rm -f "$out/iptv_core.js.bak"
+# wasm2js agrandit la mémoire en remplaçant son ArrayBuffer sans détacher l'ancien : les vues mises en cache
+# par wasm-bindgen (testées sur byteLength === 0 / detached) restaient sur l'ancien tampon et les gros
+# transferts (partage de configuration de plusieurs Mo) échouaient en « offset is out of bounds ».
+sed -i.bak \
+  -e 's/cachedUint8ArrayMemory0 === null || cachedUint8ArrayMemory0.byteLength === 0/cachedUint8ArrayMemory0 === null || cachedUint8ArrayMemory0.buffer !== wasm.memory.buffer/' \
+  -e 's/cachedDataViewMemory0 === null || cachedDataViewMemory0.buffer.detached === true || (cachedDataViewMemory0.buffer.detached === undefined \&\& cachedDataViewMemory0.buffer !== wasm.memory.buffer)/cachedDataViewMemory0 === null || cachedDataViewMemory0.buffer !== wasm.memory.buffer/' \
+  "$out/iptv_core_bg.js" && rm -f "$out/iptv_core_bg.js.bak"
+grep -q "cachedUint8ArrayMemory0.buffer !== wasm.memory.buffer" "$out/iptv_core_bg.js" || { echo "Correctif mémoire wasm2js non appliqué" >&2; exit 1; }
