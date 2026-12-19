@@ -24,7 +24,7 @@ for (const target of ["webos", "tizen"]) {
     const info = JSON.parse(readFileSync(join(root, "tv", "webos", "appinfo.json"), "utf8"));
     writeFileSync(join(out, "appinfo.json"), JSON.stringify({ ...info, version }, null, 2));
   } else {
-    const xml = readFileSync(join(root, "tv", "tizen", "config.xml"), "utf8").replace(/version="[\d.]+"/, `version="${version}"`);
+    const xml = readFileSync(join(root, "tv", "tizen", "config.xml"), "utf8").replace(/(<widget\b[^>]*?\s)version="[\d.]+"/, `$1version="${version}"`);
     writeFileSync(join(out, "config.xml"), xml);
   }
   console.log(`TV ${target} prête : ${out}`);
