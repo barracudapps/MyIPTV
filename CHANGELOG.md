@@ -4,6 +4,9 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), ver
 
 ## [Non publié]
 
+### Modifié
+- Reprise entre appareils : la réception (« Reprendre ici ») est activée par défaut sur le bureau et Android, y compris sur les installations 0.7.0 où elle n'avait pas été coupée volontairement.
+
 ### Ajouté
 - Télécommande sur téléphone pour les téléviseurs et la version web : QR code affiché au premier lancement sur la TV et par la touche jaune ; la page du téléphone (GitHub Pages) passe par un relais public sans compte, chiffrée de bout en bout avec la clé du QR code. Le bureau et Android gardent leur télécommande sur le réseau local.
 - Téléviseurs : touches de couleur (rouge Guide, vert Favoris, jaune Télécommande sur téléphone, bleu Recherche) rappelées en bas de l'écran ; touche Info et premier OK en plein écran pour afficher les commandes du lecteur ; Retour sur l'écran d'accueil quitte l'application après un second appui.

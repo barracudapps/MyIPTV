@@ -29,6 +29,8 @@ export interface ManualDevice {
 interface Prefs {
   /** Réception active (appareils natifs : écoute sur le réseau local). */
   enabled: boolean;
+  /** Vrai quand l'utilisateur a lui-même activé ou coupé la réception (sinon : réglage par défaut). */
+  enabledChosen?: boolean;
   code: string;
   name: string;
   deviceId: string;
@@ -59,7 +61,10 @@ function load(): Prefs {
   } catch {
     /* préférences absentes */
   }
-  const p: Prefs = { enabled: false, code: saved.code || randomCode(), name: saved.name || defaultName(), deviceId: saved.deviceId || randomCode().replace("-", ""), manual: saved.manual ?? [], ...saved } as Prefs;
+  const p: Prefs = { code: saved.code || randomCode(), name: saved.name || defaultName(), deviceId: saved.deviceId || randomCode().replace("-", ""), manual: saved.manual ?? [], ...saved } as Prefs;
+  // Réception active par défaut (choix du propriétaire, 0.7.1). Les installations 0.7.0 avaient
+  // enregistré « désactivé » sans que l'utilisateur l'ait choisi : seul un choix explicite est conservé.
+  p.enabled = saved.enabledChosen ? saved.enabled !== false : true;
   if (!saved.code) save(p);
   return p;
 }
@@ -86,7 +91,9 @@ export const useHandoff = create<HandoffState>((set, get) => ({
   async set(patch) {
     const next = { ...get(), ...patch };
     const { enabled, code, name, deviceId, manual } = next;
-    save({ enabled, code, name, deviceId, manual });
+    const enabledChosen = "enabled" in patch || next.enabledChosen;
+    save({ enabled, enabledChosen, code, name, deviceId, manual });
+    if ("enabled" in patch) patch = { ...patch, enabledChosen: true };
     set(patch);
     if ("enabled" in patch || "code" in patch || "name" in patch) await get().apply();
   },
