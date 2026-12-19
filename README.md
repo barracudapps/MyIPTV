@@ -77,7 +77,9 @@ cd app && npm run typecheck && npm test                  # types et tests de l'i
 - Aperçu muet au survol (chaîne, bande-annonce si TMDB est configuré), dernière chaîne regardée, minuterie de mise en veille.
 - Statistiques locales : temps de visionnage, contenus et catégories préférés par profil, santé des sources, stockage.
 - Chargement progressif des grandes listes : les premières chaînes s'affichent pendant le téléchargement.
-- Navigation à la télécommande : flèches et OK, Retour (ferme l'élément ouvert, puis quitte l'application sur Android TV), CH+/CH−, lecture/pause, avance et retour rapides (30 s), stop. Touches multimédia déclarées sur Tizen, Retour webOS et Android pris en charge.
+- Navigation à la télécommande : flèches et OK, Retour (ferme l'élément ouvert, puis quitte l'application sur Android TV, et après un second appui sur Samsung/LG), CH+/CH−, lecture/pause, avance et retour rapides (30 s), stop, Info, touches de couleur (Guide, Favoris, télécommande sur téléphone, Recherche). Focus mémorisé par écran ; interface agrandie pour une lecture à 3 m sur TV.
+- Télécommande sur téléphone par QR code : sur le réseau local depuis le bureau et Android ; sur TV et navigateur, par la page [barracudapps.github.io/MyIPTV/remote](https://barracudapps.github.io/MyIPTV/remote/) et des relais MQTT publics (`wss`, sans compte), messages chiffrés de bout en bout avec la clé du QR code.
+- Anciennes TV (Samsung 2018, Tizen 4 = Chromium 56) : paquet « legacy », cœur en JavaScript (wasm2js) et replis CSS générés au build (`app/src/lib/legacyCss.ts`).
 
 ## Versionnage
 

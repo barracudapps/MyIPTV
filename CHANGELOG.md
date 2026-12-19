@@ -4,6 +4,8 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), ver
 
 ## [Non publié]
 
+## [0.8.0] - 2026-12-19
+
 ### Modifié
 - Reprise entre appareils : la réception (« Reprendre ici ») est activée par défaut sur le bureau et Android, y compris sur les installations 0.7.0 où elle n'avait pas été coupée volontairement.
 
@@ -18,6 +20,7 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), ver
 ### Corrigé
 - TV Samsung 2018 (Tizen 4, Chromium 56) : grilles, espacements, affiches, couleurs et proportions de la mise en page, ignorés par ce navigateur, sont reproduits ; plus d'écran vide dû aux fonctions manquantes (ResizeObserver, AbortController).
 - Paquets TV de l'intégration continue : repli JavaScript du cœur (wasm2js) désormais inclus.
+- TV Samsung : impossible d'entrer dans un profil à la télécommande (rien de sélectionné au démarrage, flèches non reconnues) ; le code parental se saisit au pavé ou aux touches chiffrées sans clavier à l'écran.
 
 ## [0.7.0] - 2026-12-19
 
