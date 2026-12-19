@@ -6,11 +6,12 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "build:web": "npm run wasm && tsc --noEmit && vite build --mode web --outDir dist-web",
+    "build:web": "npm run wasm && npm run wasm:js && tsc --noEmit && vite build --mode web --outDir dist-web",
     "wasm": "cargo build -p iptv-core --features wasm --target wasm32-unknown-unknown --release --manifest-path ../core/Cargo.toml && wasm-bindgen --target web --out-dir src/wasm --out-name iptv_core ../target/wasm32-unknown-unknown/release/iptv_core.wasm",
     "typecheck": "tsc --noEmit",
     "tauri": "tauri",
     "preview:web": "vite preview --outDir dist-web --port 4173",
+    "wasm:js": "sh ../scripts/wasm-js.sh",
     "package:tv": "node ../scripts/package-tv.mjs",
     "build:mac": "bash scripts/build-mac.sh",
     "test": "vitest run"

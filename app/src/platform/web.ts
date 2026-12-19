@@ -61,8 +61,16 @@ type Wasm = {
 const SHARE_PORT = 47820;
 
 const wasmModules = import.meta.glob("../wasm/iptv_core.js");
+// Repli JavaScript pur (wasm2js) pour les navigateurs sans WebAssembly (TV Samsung 2018, Tizen 4 = Chromium 56).
+const jsModules = import.meta.glob("../wasm-js/iptv_core.js");
 
 async function loadWasm(): Promise<Wasm> {
+  if (typeof WebAssembly !== "object") {
+    const fallback = jsModules["../wasm-js/iptv_core.js"];
+    if (!fallback) throw new Error("Repli JavaScript absent : lancez `npm run wasm:js`.");
+    // Le module est déjà initialisé à l'import (cible bundler) : pas d'appel à default().
+    return (await fallback()) as Wasm;
+  }
   const loader = wasmModules["../wasm/iptv_core.js"];
   if (!loader) throw new Error("Module WebAssembly absent : lancez `npm run wasm`.");
   const mod = (await loader()) as Wasm;

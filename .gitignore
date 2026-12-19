@@ -7,3 +7,5 @@ app/src/wasm/
 app/src-tauri/gen/schemas/
 app/dist-web/
 tv/build/
+app/src/wasm-js/
+target-mvp/
