@@ -3,6 +3,26 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import legacy from "@vitejs/plugin-legacy";
 import pkg from "./package.json";
+import type { Plugin as PostcssPlugin, Rule } from "postcss";
+
+/**
+ * Version web/TV : chaque règle qui utilise `:focus-visible` est doublée d'une copie en `:focus`
+ * réservée à `html.no-fv` (navigateurs qui ignorent `:focus-visible`, posé par lib/tv.ts).
+ */
+function focusVisibleFallback(): PostcssPlugin {
+  const scoped = (sel: string) => {
+    const s = sel.trim().replace(/:focus-visible/g, ":focus");
+    return /^html\b/.test(s) ? s.replace(/^html/, "html.no-fv") : `html.no-fv ${s}`;
+  };
+  return {
+    postcssPlugin: "focus-visible-fallback",
+    Rule(rule: Rule) {
+      if (!rule.selector.includes(":focus-visible") || rule.selector.includes("no-fv")) return;
+      const sels = rule.selectors.filter((s) => s.includes(":focus-visible")).map(scoped);
+      rule.cloneAfter({ selectors: sels });
+    },
+  };
+}
 
 const host = process.env.TAURI_DEV_HOST;
 
@@ -15,6 +35,7 @@ export default defineConfig(({ mode }) => ({
     __WEB_BACKEND__: JSON.stringify(mode !== "production"),
     __NATIVE_BACKEND__: JSON.stringify(mode !== "web"),
   },
+  css: mode === "web" ? { postcss: { plugins: [focusVisibleFallback()] } } : undefined,
   clearScreen: false,
   test: { environment: "jsdom", include: ["src/**/*.test.ts"] },
   // Les smart TV chargent l'app depuis le système de fichiers : chemins relatifs.

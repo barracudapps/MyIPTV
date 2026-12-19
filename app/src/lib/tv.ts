@@ -6,7 +6,21 @@ type TizenInput = { tvinputdevice?: { registerKey(name: string): void } };
 
 const TIZEN_KEYS = ["MediaPlayPause", "MediaPlay", "MediaPause", "MediaStop", "MediaFastForward", "MediaRewind", "ChannelUp", "ChannelDown", "ColorF0Red", "ColorF1Green", "ColorF2Yellow", "ColorF3Blue", "Info"];
 
+/**
+ * Navigateurs sans `:focus-visible` (Tizen 4 = Chromium 56) : la règle CSS entière est ignorée,
+ * donc l'élément sélectionné à la télécommande n'était pas mis en évidence. On marque la page
+ * pour activer les copies `:focus` des règles (générées au build, voir vite.config.ts).
+ */
+export function markFocusVisibleSupport() {
+  try {
+    document.querySelector(":focus-visible");
+  } catch {
+    document.documentElement.classList.add("no-fv");
+  }
+}
+
 export function installTvRemote() {
+  markFocusVisibleSupport();
   const tizen = (window as unknown as { tizen?: TizenInput }).tizen;
   if (tizen?.tvinputdevice) {
     for (const key of TIZEN_KEYS) {
