@@ -23,6 +23,7 @@ import { PreviewLayer } from "./components/PreviewLayer";
 import { ReminderAlerts } from "./components/Reminders";
 import { installRemote } from "./lib/remote";
 import { installHandoff } from "./lib/handoff";
+import { installStats } from "./lib/stats";
 import type { VodKind } from "./types";
 import { t } from "./lib/t";
 
@@ -60,6 +61,7 @@ export default function App() {
   useEffect(preloadEngines, []);
   useEffect(installRemote, []);
   useEffect(installHandoff, []);
+  useEffect(installStats, []);
 
   // Mode Hacker : Ctrl (ou Cmd) + Maj + H.
   useEffect(() => {

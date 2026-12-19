@@ -48,3 +48,43 @@ pub fn sys_stats(st: tauri::State<'_, StatsState>) -> SysStats {
         used_memory: sys.used_memory(),
     }
 }
+
+/// Place occupée sur le disque par MyIPTV, par usage (octets).
+#[derive(Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageUsage {
+    sources: u64,
+    guides: u64,
+    metadata: u64,
+    timeshift: u64,
+    updates: u64,
+    recordings: u64,
+}
+
+fn dir_size(p: &std::path::Path) -> u64 {
+    let Ok(rd) = std::fs::read_dir(p) else { return 0 };
+    rd.flatten()
+        .map(|e| match e.metadata() {
+            Ok(m) if m.is_dir() => dir_size(&e.path()),
+            Ok(m) => m.len(),
+            Err(_) => 0,
+        })
+        .sum()
+}
+
+/// Tableau de bord : cache, pause du direct, mises à jour et enregistrements.
+#[tauri::command]
+pub async fn storage_usage(st: tauri::State<'_, std::sync::Arc<crate::state::AppState>>) -> Result<StorageUsage, String> {
+    let cache = st.cache_dir.clone();
+    let rec = st.recorder.dir.clone();
+    tokio::task::spawn_blocking(move || StorageUsage {
+        sources: dir_size(&cache.join("sources")),
+        guides: dir_size(&cache.join("epg")),
+        metadata: dir_size(&cache.join("meta")),
+        timeshift: dir_size(&cache.join("timeshift")),
+        updates: dir_size(&cache.join("updates")),
+        recordings: dir_size(&rec),
+    })
+    .await
+    .map_err(|e| e.to_string())
+}

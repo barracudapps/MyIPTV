@@ -40,6 +40,7 @@ export function createNativeBackend(): Backend {
       stop: () => invoke("share_stop"),
     },
     sysStats: () => invoke("sys_stats"),
+    storageUsage: () => invoke("storage_usage"),
     handoff: {
       start: (code, name, deviceId) => invoke("handoff_start", { code, name, deviceId }),
       stop: () => invoke("handoff_stop"),

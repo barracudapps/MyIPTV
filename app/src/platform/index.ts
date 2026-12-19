@@ -132,6 +132,8 @@ export interface Backend {
   };
   /** Enregistre un fichier exporté et renvoie son emplacement (natif) ; sinon téléchargement du navigateur. */
   saveFile?(name: string, content: string): Promise<string>;
+  /** Place occupée sur le disque (tableau de bord) : appareils natifs seulement. */
+  storageUsage?(): Promise<{ sources: number; guides: number; metadata: number; timeshift: number; updates: number; recordings: number }>;
   /** Processeur et mémoire de l'application (mode Hacker) : appareils natifs seulement. */
   sysStats?(): Promise<SysStats>;
   /** Reprise entre appareils : écoute, annonce et découverte réseau (appareils natifs seulement). */

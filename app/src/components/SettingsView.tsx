@@ -15,13 +15,14 @@ import { ExtraSettings } from "./ExtraSettings";
 import { ShareSettings } from "./ShareSettings";
 import { RemoteSettings } from "./RemoteSettings";
 import { HandoffSettings } from "./HandoffDialog";
+import { StatsView } from "./StatsView";
 import { UpdateCard } from "./Updates";
 import { ConfirmButton } from "./VodView";
 import { sectionOf } from "../lib/sections";
 import { TraktCard } from "./TraktCard";
 import { t, plural } from "../lib/t";
 
-type Section = "appearance" | "languages" | "profiles" | "parental" | "playback" | "meta" | "fun" | "menu" | "share" | "remote" | "network" | "prevention" | "about";
+type Section = "appearance" | "languages" | "profiles" | "parental" | "playback" | "meta" | "fun" | "menu" | "share" | "remote" | "network" | "stats" | "prevention" | "about";
 
 export function SettingsView() {
   const profile = useActiveProfile()!;
@@ -39,6 +40,7 @@ export function SettingsView() {
     ["share", t("Partage et sauvegarde"), "upload", isAdmin],
     ["remote", t("Télécommande"), "phone", true],
     ["network", t("Réseau"), "cast", profile.kind !== "child"],
+    ["stats", t("Statistiques"), "chart", true],
     ["prevention", t("Reconnaître une offre illégale"), "alert", true],
     ["about", t("À propos"), "info", true],
   ];
@@ -63,6 +65,7 @@ export function SettingsView() {
         {section === "share" && isAdmin && <ShareSettings />}
         {section === "remote" && <RemoteSettings />}
         {section === "network" && profile.kind !== "child" && <HandoffSettings />}
+        {section === "stats" && <StatsView />}
         {section === "prevention" && <Prevention />}
         {section === "about" && <About />}
       </div>

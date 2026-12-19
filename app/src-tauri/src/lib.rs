@@ -80,6 +80,7 @@ pub fn run() {
             commands::open_stream,
             share::share_start,
             stats::sys_stats,
+            stats::storage_usage,
             cast::cast_discover,
             cast::cast_start,
             cast::cast_control,

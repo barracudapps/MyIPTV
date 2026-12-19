@@ -1496,3 +1496,32 @@ html[data-contrast="high"] .dim {
 [data-motion="off"] .preview-layer {
   animation: none;
 }
+
+/* Tableau de bord des statistiques. */
+.stat-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin: 12px 0; }
+.stat-tile { background: var(--surface-2); border-radius: var(--radius); padding: 10px 14px; display: flex; flex-direction: column; gap: 2px; }
+.stat-tile strong { font-size: 1.6em; font-variant-numeric: tabular-nums; }
+.stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.stats-grid .card { margin-bottom: 0; }
+.stats > .card, .stats-grid { margin-bottom: 12px; }
+.day-chart { position: relative; margin: 0; }
+.day-chart svg { width: 100%; height: auto; display: block; }
+.day-chart .grid { stroke: var(--border); stroke-width: 1; }
+.day-chart .axis { fill: var(--text-dim); font-size: 11px; }
+.day-chart .bar { fill: var(--accent); opacity: .85; }
+.day-chart .bar.on { opacity: 1; }
+.day-chart .hit { fill: transparent; }
+.day-chart g:focus { outline: none; }
+.day-chart g:focus .bar { opacity: 1; stroke: var(--text); stroke-width: 2; }
+.chart-tip { position: absolute; top: 0; transform: translateX(-50%); background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 4px 8px; font-size: .85em; pointer-events: none; white-space: nowrap; }
+.top-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.top-list li { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(40px, 1fr) auto; gap: 8px; align-items: center; font-size: .92em; }
+.top-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.top-bar { height: 8px; background: var(--surface-2); border-radius: 4px; overflow: hidden; }
+.top-bar span { display: block; height: 100%; background: var(--accent); border-radius: 0 4px 4px 0; }
+.top-value { color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.stats-table { width: 100%; border-collapse: collapse; font-size: .92em; }
+.stats-table th, .stats-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+.stats-table th { color: var(--text-dim); font-weight: 600; }
+.stats-table td:not(:first-child), .stats-table th:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
+.dead-list { margin: 6px 0 0; padding-left: 18px; }
