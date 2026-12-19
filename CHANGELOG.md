@@ -4,6 +4,20 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), ver
 
 ## [Non publié]
 
+## [0.6.0] - 2026-12-19
+
+### Ajouté
+- Catégorie « Adultes » unique : toutes les chaînes et tous les contenus pour adultes y sont rassemblés, ouverts par le code parental ; avant sa saisie ils n'apparaissent nulle part (recherche, favoris, historique, enregistrements), et jamais dans les vitrines, recommandations, le guide, les mosaïques ou la multivue, ni pour un profil enfant.
+- Mises à jour sur Android (installé hors store) : la dernière version publiée sur GitHub est proposée au démarrage (désactivable), téléchargée puis installée après vérification du nom et de la signature du paquet.
+- Téléviseurs et navigateur : annonce d'une nouvelle version avec la marche à suivre (Samsung Tizen, LG webOS).
+
+### Amélioré
+- Détection des contenus pour adultes : mots entiers en plusieurs langues et écritures (russe, chinois, japonais, coréen, arabe…), marques connues, indicateurs des listes M3U (`adult`, `censored`, `nsfw`), classifications Jellyfin « XXX »/« AO » et genres Xtream ; fin des faux positifs comme « Adult Swim », les chaînes HOT ou les radios « Adult Contemporary ».
+
+### Corrigé
+- Mises à jour du bureau : les versions sont désormais publiées automatiquement (la 0.5.1 était restée en brouillon, invisible pour les applications installées).
+- Compilation Android de l'intégration continue ; l'APK signé est joint à chaque version.
+
 ## [0.5.1] - 2026-11-16
 
 ### Corrigé
