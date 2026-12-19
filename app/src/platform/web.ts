@@ -1,6 +1,7 @@
 import { IdDeduper, completePrefix, dropKnownEntries, headerLine, readM3uProgressive } from "../lib/m3uStream";
 import { contentHash } from "../lib/sourceKey";
-import { yieldToMain } from "../lib/sched";
+import { whenIdle, yieldToMain } from "../lib/sched";
+import { isTvDevice } from "../lib/compat";
 import { t } from "../lib/t";
 import { newAbortController } from "../lib/compat";
 import type { Backend, LoadOptions, SourcePartial } from ".";
@@ -20,8 +21,11 @@ type Wasm = {
   xtreamApiUrl(server: string, user: string, pass: string, action?: string): string;
   xtreamXmltvUrl(server: string, user: string, pass: string): string;
   xtreamChannels(server: string, user: string, pass: string, output: string, sourceId: string, cats: string, streams: string): Channel[];
-  loadEpg(bytes: Uint8Array, channels: Channel[], from: number, to: number): number;
   clearEpg(): void;
+  epgFilter(ids: string[], names: string[], from: number, to: number): void;
+  epgFeed(bytes: Uint8Array): void;
+  epgEnd(): number;
+  epgAbort(): void;
   programmes(channels: Channel[], from: number, to: number): Record<string, never>;
   catchupUrl(channel: Channel, start: number, stop: number, now: number): string | undefined;
   analyzeRisk(channels: Channel[]): RiskReport;
@@ -99,6 +103,8 @@ const now = () => Math.floor(Date.now() / 1000);
  * cœur en JavaScript ; plus large là où WebAssembly est disponible.
  */
 const PARSE_CHUNK = typeof WebAssembly === "object" ? 1 << 20 : 96 * 1024;
+/** Octets de guide (souvent compressés) transmis au cœur d'un seul tenant. */
+const EPG_FEED = typeof WebAssembly === "object" ? 256 * 1024 : 16 * 1024;
 
 export async function createWebBackend(): Promise<Backend> {
   const w = await loadWasm();
@@ -350,7 +356,17 @@ export async function createWebBackend(): Promise<Backend> {
     },
     async loadEpg(urls) {
       w.clearEpg();
-      const all = [...loaded.values()].flat();
+      // Seuls les identifiants et noms servent à retenir les chaînes du guide : bien moins à
+      // transmettre au cœur que les chaînes entières.
+      const ids: string[] = [];
+      const names: string[] = [];
+      for (const list of loaded.values())
+        for (const c of list) {
+          if (c.tvgId) ids.push(c.tvgId);
+          names.push(c.name);
+          if (c.tvgName) names.push(c.tvgName);
+        }
+      w.epgFilter(ids, names, now() - 8 * 86400, now() + 4 * 86400);
       const errors: string[] = [];
       const missing: string[] = [];
       let programmes = 0;
@@ -362,8 +378,20 @@ export async function createWebBackend(): Promise<Backend> {
             continue;
           }
           if (!r.ok) throw new Error(`HTTP ${r.status}`);
-          programmes += w.loadEpg(new Uint8Array(await r.arrayBuffer()), all, now() - 8 * 86400, now() + 4 * 86400);
+          // Guide lu et analysé par petits morceaux, en rendant la main entre deux : d'un seul
+          // tenant, un guide de pays bloquait la TV 10 à 25 s.
+          const feed = async (bytes: Uint8Array) => {
+            for (let i = 0; i < bytes.length; i += EPG_FEED) {
+              w.epgFeed(bytes.subarray(i, i + EPG_FEED));
+              await (isTvDevice ? whenIdle(1500) : yieldToMain());
+            }
+          };
+          const reader = r.body && typeof r.body.getReader === "function" ? r.body.getReader() : null;
+          if (reader) for (let n = await reader.read(); !n.done && n.value; n = await reader.read()) await feed(n.value);
+          else await feed(new Uint8Array(await r.arrayBuffer()));
+          programmes += w.epgEnd();
         } catch (e) {
+          w.epgAbort();
           // fetch rejette sans détail quand le serveur n'autorise pas les autres sites (CORS).
           const msg = e instanceof TypeError ? t("le serveur de ce guide n'autorise pas la lecture depuis un navigateur (il fonctionne dans l'application de bureau et sur TV)") : e instanceof Error ? e.message : String(e);
           errors.push(`${url} : ${msg}`);

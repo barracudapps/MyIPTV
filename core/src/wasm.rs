@@ -5,11 +5,14 @@ use std::cell::RefCell;
 use wasm_bindgen::prelude::*;
 
 use crate::model::Channel;
-use crate::xmltv::{parse_xmltv, Epg, EpgFilter};
+use crate::xmltv::{parse_xmltv, Epg, EpgFilter, XmltvStream};
 use crate::xtream::{live_channels, XtreamAccount};
 
 thread_local! {
     static EPG: RefCell<Epg> = RefCell::new(Epg::default());
+    /// Guide en cours de lecture par morceaux, et chaînes qu'il doit couvrir.
+    static EPG_STREAM: RefCell<Option<XmltvStream>> = const { RefCell::new(None) };
+    static EPG_FILTER: RefCell<Option<EpgFilter>> = const { RefCell::new(None) };
 }
 
 /// Passage par une chaîne JSON : le `JSON.parse` du moteur JavaScript construit les
@@ -56,6 +59,38 @@ pub fn load_epg(bytes: &[u8], channels: JsValue, from: f64, to: f64) -> Result<u
     let n = parsed.programmes.values().map(Vec::len).sum();
     EPG.with(|e| e.borrow_mut().merge(parsed));
     Ok(n)
+}
+
+/// Chaînes que les guides lus par morceaux doivent couvrir (`tvg-id` et noms seulement).
+#[wasm_bindgen(js_name = epgFilter)]
+pub fn epg_filter(ids: Vec<String>, names: Vec<String>, from: f64, to: f64) {
+    EPG_FILTER.with(|f| *f.borrow_mut() = Some(EpgFilter::from_keys(&ids, &names, from as i64, to as i64)));
+}
+
+/// Morceau d'un guide (gzip ou non) : décompressé et analysé jusqu'au dernier élément complet.
+#[wasm_bindgen(js_name = epgFeed)]
+pub fn epg_feed(bytes: &[u8]) -> Result<(), JsValue> {
+    let r = EPG_FILTER.with(|f| EPG_STREAM.with(|s| s.borrow_mut().get_or_insert_with(XmltvStream::default).feed(bytes, f.borrow().as_ref())));
+    if r.is_err() {
+        EPG_STREAM.with(|s| s.borrow_mut().take());
+    }
+    r.map_err(err)
+}
+
+/// Fin du guide lu par morceaux : fusionné dans le guide en mémoire ; renvoie le nombre de programmes.
+#[wasm_bindgen(js_name = epgEnd)]
+pub fn epg_end() -> Result<usize, JsValue> {
+    let Some(stream) = EPG_STREAM.with(|s| s.borrow_mut().take()) else { return Ok(0) };
+    let parsed = EPG_FILTER.with(|f| stream.finish(f.borrow().as_ref())).map_err(err)?;
+    let n = parsed.programmes.values().map(Vec::len).sum();
+    EPG.with(|e| e.borrow_mut().merge(parsed));
+    Ok(n)
+}
+
+/// Abandonne le guide en cours de lecture (erreur réseau).
+#[wasm_bindgen(js_name = epgAbort)]
+pub fn epg_abort() {
+    EPG_STREAM.with(|s| s.borrow_mut().take());
 }
 
 #[wasm_bindgen(js_name = clearEpg)]

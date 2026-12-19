@@ -41,6 +41,19 @@ pub fn id_key(id: &str) -> String {
 }
 
 impl EpgFilter {
+    /// Filtre à partir des seuls `tvg-id` et noms (version TV : moins de données à transmettre).
+    pub fn from_keys(ids: &[String], names: &[String], from: i64, to: i64) -> Self {
+        let mut f = EpgFilter { from, to, ..Default::default() };
+        for id in ids {
+            f.ids.insert(id.to_lowercase());
+            f.ids.insert(id_key(id));
+        }
+        for n in names {
+            f.names.insert(normalize_name(n));
+        }
+        f
+    }
+
     pub fn for_channels(channels: &[Channel], from: i64, to: i64) -> Self {
         let mut f = EpgFilter { from, to, ..Default::default() };
         for c in channels {
@@ -127,146 +140,241 @@ struct ProgDraft {
 
 /// Analyse un document XMLTV. `filter = None` conserve tout.
 pub fn parse_xmltv(xml: &[u8], filter: Option<&EpgFilter>) -> Result<Epg, String> {
-    let mut reader = Reader::from_reader(xml);
-    reader.config_mut().trim_text(true);
-    let mut epg = Epg::default();
-    let mut kept: HashSet<String> = HashSet::new();
+    let mut parser = XmltvParser::default();
+    parser.feed(xml, filter)?;
+    Ok(parser.finish())
+}
 
-    let mut buf = Vec::new();
-    let mut text_target: Option<&'static str> = None;
-    let mut cur_channel: Option<(String, Vec<String>)> = None;
-    let mut prog = ProgDraft::default();
-    let mut text = String::new();
-    let mut in_rating = false;
+/// Analyse XMLTV par morceaux : la version TV (cœur en JavaScript, sans WebAssembly) lit un
+/// guide de dizaines de Mo en rendant la main entre deux morceaux, au lieu de bloquer
+/// l'interface 10 à 25 s. Chaque morceau se termine après une balise `</channel>` ou
+/// `</programme>` (voir [`complete_xmltv_prefix`]) ; l'état d'une chaîne ou d'un programme
+/// en cours ne traverse donc jamais deux morceaux.
+#[derive(Default)]
+pub struct XmltvParser {
+    epg: Epg,
+    kept: HashSet<String>,
+}
 
-    loop {
-        match reader.read_event_into(&mut buf) {
-            Err(e) => return Err(format!("XMLTV invalide à la position {}: {e}", reader.buffer_position())),
-            Ok(Event::Eof) => break,
-            Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
-                match e.name().as_ref() {
-                    b"channel" => {
-                        cur_channel = attr(&e, b"id").map(|id| (id, vec![]));
-                    }
-                    b"programme" => {
-                        prog = ProgDraft::default();
-                        let ch = attr(&e, b"channel").unwrap_or_default();
-                        let start = attr(&e, b"start").as_deref().and_then(parse_xmltv_time);
-                        let stop = attr(&e, b"stop").as_deref().and_then(parse_xmltv_time);
-                        let keep_channel = filter.is_none() || kept.contains(&ch);
-                        if let (true, Some(start)) = (keep_channel, start) {
-                            let stop = stop.unwrap_or(start + 1800);
-                            let in_window = filter.map_or(true, |f| stop > f.from && start < f.to);
-                            if in_window {
-                                prog.channel = ch;
-                                prog.p = Some(Programme {
-                                    start,
-                                    stop,
-                                    title: String::new(),
-                                    subtitle: None,
-                                    desc: None,
-                                    category: None,
-                                    icon: None,
-                                    episode: None,
-                                    age: None,
-                                });
-                            }
+impl XmltvParser {
+    pub fn feed(&mut self, xml: &[u8], filter: Option<&EpgFilter>) -> Result<(), String> {
+        let mut reader = Reader::from_reader(xml);
+        reader.config_mut().trim_text(true);
+        // Les morceaux suivants commencent au milieu de <tv> et le dernier le ferme.
+        reader.config_mut().check_end_names = false;
+        let epg = &mut self.epg;
+        let kept = &mut self.kept;
+
+        let mut buf = Vec::new();
+        let mut text_target: Option<&'static str> = None;
+        let mut cur_channel: Option<(String, Vec<String>)> = None;
+        let mut prog = ProgDraft::default();
+        let mut text = String::new();
+        let mut in_rating = false;
+
+        loop {
+            match reader.read_event_into(&mut buf) {
+                // `</tv>` final d'un morceau qui ne contient pas son ouverture.
+                Err(quick_xml::Error::IllFormed(quick_xml::errors::IllFormedError::UnmatchedEndTag(_))) => {}
+                Err(e) => return Err(format!("XMLTV invalide à la position {}: {e}", reader.buffer_position())),
+                Ok(Event::Eof) => break,
+                Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
+                    match e.name().as_ref() {
+                        b"channel" => {
+                            cur_channel = attr(&e, b"id").map(|id| (id, vec![]));
                         }
-                    }
-                    b"display-name" if cur_channel.is_some() => text_target = Some("display-name"),
-                    b"icon" => {
-                        if let Some(src) = attr(&e, b"src") {
-                            if let Some(p) = prog.p.as_mut() {
-                                p.icon.get_or_insert(src);
-                            } else if let Some((id, _)) = &cur_channel {
-                                epg.icons.entry(id.clone()).or_insert(src);
-                            }
-                        }
-                    }
-                    b"title" if prog.p.is_some() => text_target = Some("title"),
-                    b"sub-title" if prog.p.is_some() => text_target = Some("sub-title"),
-                    b"desc" if prog.p.is_some() => text_target = Some("desc"),
-                    b"category" if prog.p.is_some() => text_target = Some("category"),
-                    b"value" if prog.p.is_some() && in_rating => text_target = Some("rating"),
-                    b"rating" if prog.p.is_some() => in_rating = true,
-                    b"episode-num" if prog.p.is_some() => {
-                        text_target = if attr(&e, b"system").as_deref() == Some("onscreen") { Some("episode") } else { None }
-                    }
-                    _ => {}
-                }
-                text.clear();
-            }
-            Ok(Event::Text(t)) if text_target.is_some() => {
-                text.push_str(&t.unescape().unwrap_or_default());
-            }
-            Ok(Event::CData(t)) if text_target.is_some() => {
-                text.push_str(&String::from_utf8_lossy(&t));
-            }
-            Ok(Event::End(e)) => {
-                match e.name().as_ref() {
-                    b"channel" => {
-                        if let Some((id, names)) = cur_channel.take() {
-                            let lower = id.to_lowercase();
-                            let wanted = match filter {
-                                None => true,
-                                Some(f) => f.ids.contains(&lower) || f.ids.contains(&id_key(&id)) || names.iter().any(|n| f.names.contains(&normalize_name(n))),
-                            };
-                            if wanted {
-                                epg.index.insert(lower, id.clone());
-                                epg.index.entry(id_key(&id)).or_insert_with(|| id.clone());
-                                for n in &names {
-                                    epg.index.entry(normalize_name(n)).or_insert_with(|| id.clone());
-                                }
-                                kept.insert(id);
-                            } else {
-                                epg.icons.remove(&id);
-                            }
-                        }
-                    }
-                    b"rating" => in_rating = false,
-                    b"programme" => {
-                        if let Some(p) = prog.p.take() {
-                            epg.programmes.entry(std::mem::take(&mut prog.channel)).or_default().push(p);
-                        }
-                    }
-                    _ => {}
-                }
-                if let Some(target) = text_target.take() {
-                    let value = std::mem::take(&mut text).trim().to_string();
-                    if !value.is_empty() {
-                        match target {
-                            "display-name" => {
-                                if let Some((_, names)) = cur_channel.as_mut() {
-                                    names.push(value);
+                        b"programme" => {
+                            prog = ProgDraft::default();
+                            let ch = attr(&e, b"channel").unwrap_or_default();
+                            let start = attr(&e, b"start").as_deref().and_then(parse_xmltv_time);
+                            let stop = attr(&e, b"stop").as_deref().and_then(parse_xmltv_time);
+                            let keep_channel = filter.is_none() || kept.contains(&ch);
+                            if let (true, Some(start)) = (keep_channel, start) {
+                                let stop = stop.unwrap_or(start + 1800);
+                                let in_window = filter.map_or(true, |f| stop > f.from && start < f.to);
+                                if in_window {
+                                    prog.channel = ch;
+                                    prog.p = Some(Programme {
+                                        start,
+                                        stop,
+                                        title: String::new(),
+                                        subtitle: None,
+                                        desc: None,
+                                        category: None,
+                                        icon: None,
+                                        episode: None,
+                                        age: None,
+                                    });
                                 }
                             }
-                            other => {
+                        }
+                        b"display-name" if cur_channel.is_some() => text_target = Some("display-name"),
+                        b"icon" => {
+                            if let Some(src) = attr(&e, b"src") {
                                 if let Some(p) = prog.p.as_mut() {
-                                    match other {
-                                        "title" if p.title.is_empty() => p.title = value,
-                                        "sub-title" => p.subtitle = p.subtitle.take().or(Some(value)),
-                                        "desc" => p.desc = p.desc.take().or(Some(value)),
-                                        "category" => p.category = p.category.take().or(Some(value)),
-                                        "episode" => p.episode = Some(value),
-                                        "rating" => p.age = p.age.max(crate::parental::age_from_rating(&value)),
-                                        _ => {}
+                                    p.icon.get_or_insert(src);
+                                } else if let Some((id, _)) = &cur_channel {
+                                    epg.icons.entry(id.clone()).or_insert(src);
+                                }
+                            }
+                        }
+                        b"title" if prog.p.is_some() => text_target = Some("title"),
+                        b"sub-title" if prog.p.is_some() => text_target = Some("sub-title"),
+                        b"desc" if prog.p.is_some() => text_target = Some("desc"),
+                        b"category" if prog.p.is_some() => text_target = Some("category"),
+                        b"value" if prog.p.is_some() && in_rating => text_target = Some("rating"),
+                        b"rating" if prog.p.is_some() => in_rating = true,
+                        b"episode-num" if prog.p.is_some() => {
+                            text_target = if attr(&e, b"system").as_deref() == Some("onscreen") { Some("episode") } else { None }
+                        }
+                        _ => {}
+                    }
+                    text.clear();
+                }
+                Ok(Event::Text(t)) if text_target.is_some() => {
+                    text.push_str(&t.unescape().unwrap_or_default());
+                }
+                Ok(Event::CData(t)) if text_target.is_some() => {
+                    text.push_str(&String::from_utf8_lossy(&t));
+                }
+                Ok(Event::End(e)) => {
+                    match e.name().as_ref() {
+                        b"channel" => {
+                            if let Some((id, names)) = cur_channel.take() {
+                                let lower = id.to_lowercase();
+                                let wanted = match filter {
+                                    None => true,
+                                    Some(f) => f.ids.contains(&lower) || f.ids.contains(&id_key(&id)) || names.iter().any(|n| f.names.contains(&normalize_name(n))),
+                                };
+                                if wanted {
+                                    epg.index.insert(lower, id.clone());
+                                    epg.index.entry(id_key(&id)).or_insert_with(|| id.clone());
+                                    for n in &names {
+                                        epg.index.entry(normalize_name(n)).or_insert_with(|| id.clone());
+                                    }
+                                    kept.insert(id);
+                                } else {
+                                    epg.icons.remove(&id);
+                                }
+                            }
+                        }
+                        b"rating" => in_rating = false,
+                        b"programme" => {
+                            if let Some(p) = prog.p.take() {
+                                epg.programmes.entry(std::mem::take(&mut prog.channel)).or_default().push(p);
+                            }
+                        }
+                        _ => {}
+                    }
+                    if let Some(target) = text_target.take() {
+                        let value = std::mem::take(&mut text).trim().to_string();
+                        if !value.is_empty() {
+                            match target {
+                                "display-name" => {
+                                    if let Some((_, names)) = cur_channel.as_mut() {
+                                        names.push(value);
+                                    }
+                                }
+                                other => {
+                                    if let Some(p) = prog.p.as_mut() {
+                                        match other {
+                                            "title" if p.title.is_empty() => p.title = value,
+                                            "sub-title" => p.subtitle = p.subtitle.take().or(Some(value)),
+                                            "desc" => p.desc = p.desc.take().or(Some(value)),
+                                            "category" => p.category = p.category.take().or(Some(value)),
+                                            "episode" => p.episode = Some(value),
+                                            "rating" => p.age = p.age.max(crate::parental::age_from_rating(&value)),
+                                            _ => {}
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
+                _ => {}
             }
-            _ => {}
+            buf.clear();
         }
-        buf.clear();
+        Ok(())
     }
 
-    for list in epg.programmes.values_mut() {
-        list.sort_by_key(|p| p.start);
-        list.dedup_by_key(|p| p.start);
+    /// Termine l'analyse : programmes triés et dédoublonnés par heure de début.
+    pub fn finish(mut self) -> Epg {
+        for list in self.epg.programmes.values_mut() {
+            list.sort_by_key(|p| p.start);
+            list.dedup_by_key(|p| p.start);
+        }
+        self.epg
     }
-    Ok(epg)
+}
+
+/// Guide reçu par morceaux d'octets quelconques (gzip ou non) : décompressé et analysé au fur
+/// et à mesure, élément complet par élément complet.
+#[derive(Default)]
+pub struct XmltvStream {
+    gz: Option<flate2::write::MultiGzDecoder<Vec<u8>>>,
+    plain: Vec<u8>,
+    started: bool,
+    parser: XmltvParser,
+}
+
+impl XmltvStream {
+    pub fn feed(&mut self, bytes: &[u8], filter: Option<&EpgFilter>) -> Result<(), String> {
+        use std::io::Write;
+        if !self.started && !bytes.is_empty() {
+            self.started = true;
+            if bytes.len() > 1 && bytes[0] == 0x1f && bytes[1] == 0x8b {
+                self.gz = Some(flate2::write::MultiGzDecoder::new(Vec::new()));
+            }
+        }
+        let buf = match self.gz.as_mut() {
+            Some(gz) => {
+                gz.write_all(bytes).map_err(|e| e.to_string())?;
+                gz.get_mut()
+            }
+            None => {
+                self.plain.extend_from_slice(bytes);
+                &mut self.plain
+            }
+        };
+        let cut = complete_xmltv_prefix(buf);
+        if cut > 0 {
+            self.parser.feed(&buf[..cut], filter)?;
+            buf.drain(..cut);
+        }
+        Ok(())
+    }
+
+    pub fn finish(self, filter: Option<&EpgFilter>) -> Result<Epg, String> {
+        let XmltvStream { gz, plain, mut parser, .. } = self;
+        let rest = match gz {
+            Some(gz) => gz.finish().map_err(|e| e.to_string())?,
+            None => plain,
+        };
+        if !rest.is_empty() {
+            parser.feed(&rest, filter)?;
+        }
+        Ok(parser.finish())
+    }
+}
+
+/// Fin du dernier élément `<channel>` ou `<programme>` complet de `xml` (0 s'il n'y en a pas) :
+/// limite d'un morceau que [`XmltvParser::feed`] peut analyser seul.
+pub fn complete_xmltv_prefix(xml: &[u8]) -> usize {
+    const ENDS: [&[u8]; 2] = [b"</programme>", b"</channel>"];
+    let mut i = xml.len();
+    while i > 0 {
+        i -= 1;
+        if xml[i] == b'>' {
+            for end in ENDS {
+                if i + 1 >= end.len() && &xml[i + 1 - end.len()..=i] == end {
+                    return i + 1;
+                }
+            }
+        }
+    }
+    0
 }
 
 #[cfg(test)]
@@ -320,5 +428,26 @@ mod tests {
         assert_eq!(progs[1].title, "Débat");
         assert_eq!(progs[1].age, None);
         assert_eq!(epg.icons.get("France24.fr").map(String::as_str), Some("https://logo"));
+    }
+
+    #[test]
+    fn streamed_chunks_match_a_whole_parse() {
+        use std::io::Write;
+        let ch = Channel { name: "France 24 HD".into(), tvg_id: Some("France24.fr".into()), ..Default::default() };
+        let f = EpgFilter::for_channels(std::slice::from_ref(&ch), 0, i64::MAX);
+        let whole = parse_xmltv(XML.as_bytes(), Some(&f)).unwrap();
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        gz.write_all(XML.as_bytes()).unwrap();
+        let gz = gz.finish().unwrap();
+        for (bytes, size) in [(XML.as_bytes(), 7), (&gz[..], 5), (&gz[..], 64)] {
+            let mut s = XmltvStream::default();
+            for c in bytes.chunks(size) {
+                s.feed(c, Some(&f)).unwrap();
+            }
+            let epg = s.finish(Some(&f)).unwrap();
+            assert_eq!(epg.for_channel(&ch, 0, i64::MAX), whole.for_channel(&ch, 0, i64::MAX));
+            assert_eq!(epg.icons, whole.icons);
+        }
+        assert_eq!(complete_xmltv_prefix(b"<tv><channel id=\"a\"></channel><programme>"), 30);
     }
 }
