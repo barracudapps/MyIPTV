@@ -31,8 +31,19 @@ jobs:
         working-directory: app
       - run: npm test
         working-directory: app
+      # binaryen (wasm-opt, wasm2js) : cœur web optimisé et repli JavaScript pour les TV sans
+      # WebAssembly (Tizen 4 = Chromium 56). Version officielle épinglée, somme SHA-256 vérifiée.
+      - name: binaryen
+        run: |
+          v=version_134.a
+          f=binaryen-$v-x86_64-linux.tar.gz
+          curl -fsSL -o "$f" "https://github.com/WebAssembly/binaryen/releases/download/$v/$f"
+          echo "1d36402f83ccef82f7d53ed5cc4a1f55b73b4e9e141e469397cdcdc33d46f6dd  $f" | sha256sum -c -
+          tar xzf "$f" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/binaryen-$v/bin" >> "$GITHUB_PATH"
       - name: Version web / TV
         run: |
+          wasm2js --version
           cargo install wasm-bindgen-cli --version "$(grep -A1 'name = "wasm-bindgen"' Cargo.lock | sed -n 's/version = "\(.*\)"/\1/p' | head -1)"
           cd app && npm run build:web && npm run package:tv
       - uses: actions/upload-artifact@v4
