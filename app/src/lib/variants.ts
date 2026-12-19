@@ -17,6 +17,19 @@ export function qualityOf(name: string): number | null {
  * qualité, mentions entre crochets ou parenthèses, symboles, accents, casse.
  */
 export function baseName(name: string): string {
+  const hit = baseNames.get(name);
+  if (hit !== undefined) return hit;
+  // Mémorisé : le regroupement repasse sur toutes les chaînes à chaque publication, et chaque
+  // expression régulière coûte cher sur TV (exec et replace remplacés par les polyfills).
+  if (baseNames.size > 200_000) baseNames.clear();
+  const base = cleanName(name);
+  baseNames.set(name, base);
+  return base;
+}
+
+const baseNames = new Map<string, string>();
+
+function cleanName(name: string): string {
   return name
     .normalize("NFD")
     .replace(/[̀-ͯ]/g, "")

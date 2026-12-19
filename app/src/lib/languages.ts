@@ -166,14 +166,23 @@ export function countryFlag(code: string): string {
   return String.fromCodePoint(...[...c].map((ch) => 0x1f1e6 + ch.charCodeAt(0) - 65));
 }
 
-let regionNames: Intl.DisplayNames | null = null;
+/** `false` : Intl.DisplayNames absent (Chromium < 81, TV) ; chaque essai levait une exception. */
+let regionNames: Intl.DisplayNames | null | false = null;
+const countryNames = new Map<string, string>();
 
-/** Nom du pays en français (« FR » -> « France »). */
+/** Nom du pays en français (« FR » -> « France »). Appelé pour chaque chaîne lors des tris : mémorisé. */
 export function countryName(code: string): string {
-  try {
-    regionNames ??= new Intl.DisplayNames([locale()], { type: "region" });
-    return regionNames.of(code.toUpperCase()) ?? code;
-  } catch {
-    return code;
+  const hit = countryNames.get(code);
+  if (hit !== undefined) return hit;
+  let name = code;
+  if (regionNames !== false) {
+    try {
+      regionNames ??= new Intl.DisplayNames([locale()], { type: "region" });
+      name = regionNames.of(code.toUpperCase()) ?? code;
+    } catch {
+      regionNames = false;
+    }
   }
+  countryNames.set(code, name);
+  return name;
 }
