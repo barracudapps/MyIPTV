@@ -1,5 +1,5 @@
-import { invoke } from "@tauri-apps/api/core";
-import type { Backend } from ".";
+import { Channel, invoke } from "@tauri-apps/api/core";
+import type { Backend, SourcePartial } from ".";
 import type { Source } from "../types";
 
 /** Le Rust attend la source sans les champs propres à l'interface. */
@@ -12,7 +12,11 @@ export function createNativeBackend(): Backend {
   return {
     name: "native",
     diskTimeshift: true,
-    loadSource: (source, force) => invoke("load_source", { source: toCore(source), force }),
+    loadSource: (source, force, onPartial) => {
+      const onPartialChannel = new Channel<SourcePartial>();
+      if (onPartial) onPartialChannel.onmessage = onPartial;
+      return invoke("load_source", { source: toCore(source), force, onPartial: onPartialChannel });
+    },
     previewSource: (source) => invoke("preview_source", { source: toCore(source) }),
     removeSource: (id, purge) => invoke("remove_source", { id, purge }),
     loadEpg: (urls, force) => invoke("load_epg", { urls, force }),

@@ -3,6 +3,13 @@ import type { VodItem } from "../types";
 import type { Handoff, HandoffPeer } from "../types";
 import type { Channel, EpgStats, MetaKeys, PersonView, PlayInfo, PlayRequest, Programme, SearchField, Source, SourceResult, VodDetail, VodFacets, VodKind, VodPage, VodQuery } from "../types";
 
+export interface SourcePartial {
+  channels: Channel[];
+  /** Octets reçus et attendus (0 : inconnu). */
+  done: number;
+  total: number;
+}
+
 export interface SysStats {
   processCpu: number;
   systemCpu: number;
@@ -79,7 +86,11 @@ export interface Backend {
   readonly name: "native" | "web";
   /** Timeshift sur disque disponible (pause longue du direct). */
   readonly diskTimeshift: boolean;
-  loadSource(source: Source, force: boolean): Promise<SourceResult>;
+  /**
+   * Charge une source. `onPartial` reçoit, pendant le chargement, des lots de chaînes déjà
+   * prêtes (affichage au fur et à mesure) ; le résultat final les remplace.
+   */
+  loadSource(source: Source, force: boolean, onPartial?: (p: SourcePartial) => void): Promise<SourceResult>;
   previewSource(source: Source): Promise<SourceResult>;
   removeSource(id: string, purge: boolean): Promise<void>;
   loadEpg(urls: string[], force: boolean): Promise<EpgStats>;

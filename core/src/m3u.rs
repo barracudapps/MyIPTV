@@ -197,6 +197,31 @@ fn dedupe_ids(channels: &mut [Channel]) {
     }
 }
 
+/// Chargement progressif : position juste après la dernière ligne d'adresse complète de
+/// `text`, pour analyser un morceau sans couper une entrée (`#EXTINF` + options + adresse).
+/// Renvoie 0 s'il n'y a encore aucune entrée complète.
+pub fn complete_prefix(text: &str) -> usize {
+    let mut end = 0;
+    let mut pos = 0;
+    for line in text.split_inclusive('\n') {
+        pos += line.len();
+        if !line.ends_with('\n') {
+            break;
+        }
+        let l = line.trim();
+        if !l.is_empty() && !l.starts_with('#') {
+            end = pos;
+        }
+    }
+    end
+}
+
+/// En-tête `#EXTM3U` (guides, replay) à répéter devant chaque morceau analysé à part.
+pub fn header_line(text: &str) -> &str {
+    let first = text.trim_start_matches('\u{feff}').lines().next().unwrap_or("");
+    if first.trim_start().starts_with("#EXTM3U") { first } else { "" }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -240,5 +265,23 @@ http://x/y.m3u8
         let dup = format!("{SAMPLE}#EXTINF:0,Sans attributs\nhttp://x/y.m3u8\n");
         let c = parse_m3u(&dup, "s1");
         assert_ne!(c.channels[2].id, c.channels[3].id);
+    }
+
+    #[test]
+    fn progressive_chunks_never_cut_an_entry() {
+        let text = "#EXTM3U url-tvg=\"g.xml\"\n#EXTINF:-1 group-title=\"News\",A\nhttp://a\n#EXTINF:-1,B\n#EXTVLCOPT:http-user-agent=X\nhttp://b\n#EXTINF:-1,C\nhttp://c";
+        let cut = complete_prefix(text);
+        assert!(text[..cut].ends_with("http://b\n"));
+        let first = parse_m3u(&text[..cut], "s");
+        assert_eq!(first.channels.len(), 2);
+        assert_eq!(first.channels[1].user_agent.as_deref(), Some("X"));
+        let rest = format!("{}\n{}", header_line(text), &text[cut..]);
+        let second = parse_m3u(&rest, "s");
+        assert_eq!(second.channels.len(), 1);
+        assert_eq!(second.epg_urls, vec!["g.xml".to_string()]);
+        // Mêmes identifiants que l'analyse complète : l'affichage progressif ne change pas de clé.
+        let full = parse_m3u(text, "s");
+        assert_eq!(full.channels[2].id, second.channels[0].id);
+        assert_eq!(complete_prefix("#EXTM3U\n#EXTINF:-1,A\n"), 0);
     }
 }

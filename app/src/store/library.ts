@@ -46,6 +46,10 @@ interface LoadedSource {
   error?: string;
 }
 const loaded = new Map<string, LoadedSource>();
+/** Chaînes déjà reçues d'une source encore en chargement (affichées au fur et à mesure). */
+const partials = new Map<string, Channel[]>();
+/** Intervalle minimal entre deux affichages intermédiaires (regroupement des copies compris). */
+const PARTIAL_PUBLISH_MS = 600;
 /** Guides du dernier chargement du guide : inutile de le relire s'ils n'ont pas changé. */
 let lastEpgKey = "";
 
@@ -66,14 +70,15 @@ function canFetchGuides(): boolean {
 }
 
 /** Assemble les chaînes de toutes les sources chargées, dans l'ordre des sources. */
-function publish(set: (fn: (s: LibraryState) => Partial<LibraryState>) => void, sources: Source[]) {
+function publish(set: (fn: (s: LibraryState) => Partial<LibraryState>) => void, sources: Source[], intermediate = false) {
   const includeUnverified = useSettings.getState().playback.includeUnverified;
   const all: Channel[] = [];
   const epgUrls: string[] = [];
   const vodCounts: Record<string, number> = {};
   const errors: Record<string, string> = {};
   for (const s of sources) {
-    const r = loaded.get(s.id);
+    const partial = partials.get(s.id);
+    const r = loaded.get(s.id) ?? (partial ? { signature: "", channels: partial, epgUrls: [], vodCounts: {} } : undefined);
     if (!r) continue;
     if (r.error) errors[s.id] = r.error;
     // Listes intégrées : un flux servi depuis une adresse IP brute est le plus souvent un relais
@@ -94,7 +99,7 @@ function publish(set: (fn: (s: LibraryState) => Partial<LibraryState>) => void, 
     channels: grouped,
     byId,
     errors,
-    loading: false,
+    loading: intermediate,
     vodCounts,
     libraryVersion: st.libraryVersion + 1,
     epgUrls: filterEpgUrls([...new Set([...epgUrls, ...(autoGuide ? autoGuideUrls(langs) : [])])], langs),
@@ -141,20 +146,45 @@ export const useLibrary = create<LibraryState>()((set, get) => ({
     // Quelques sources à la fois : des centaines en même temps saturent le réseau et l'app.
     // Une source en échec n'empêche pas les autres.
     const queue = [...pending];
+    // Affichage au fur et à mesure : chaque source terminée, et chaque lot de chaînes d'une
+    // grande liste, est publié sans attendre les autres (au plus toutes les 600 ms).
+    let lastPublish = 0;
+    let publishTimer: ReturnType<typeof setTimeout> | undefined;
+    const publishSoon = () => {
+      if (publishTimer) return;
+      const wait = Math.max(0, lastPublish + PARTIAL_PUBLISH_MS - Date.now());
+      publishTimer = setTimeout(() => {
+        publishTimer = undefined;
+        if (!current()) return;
+        lastPublish = Date.now();
+        publish(set, sources, true);
+      }, wait);
+    };
     const worker = async () => {
       for (let s = queue.shift(); s && current(); s = queue.shift()) {
+        const src = s;
         try {
-          task.update({ detail: s.name });
-          const r = await backend.loadSource(await withContent(s), force);
+          task.update({ detail: src.name });
+          const r = await backend.loadSource(await withContent(src), force, (p) => {
+            if (!current()) return;
+            const list = [...(partials.get(src.id) ?? []), ...p.channels];
+            partials.set(src.id, list);
+            task.update({ detail: `${src.name} · ${plural(list.length, "{n} chaîne", "{n} chaînes")}${p.total ? ` (${Math.round((p.done / p.total) * 100)} %)` : ""}` });
+            publishSoon();
+          });
           loaded.set(s.id, { signature: sourceSignature(s), channels: r.channels, epgUrls: r.epgUrls, vodCounts: r.vodCounts ?? {} });
         } catch (e) {
           loaded.set(s.id, { signature: sourceSignature(s), channels: [], epgUrls: [], vodCounts: {}, error: errorMessage(e) });
         } finally {
+          partials.delete(src.id);
           task.step();
+          if (queue.length || pendingWorkers > 1) publishSoon();
         }
       }
     };
-    await Promise.all(Array.from({ length: Math.min(LOAD_CONCURRENCY, queue.length) }, worker));
+    let pendingWorkers = Math.min(LOAD_CONCURRENCY, queue.length);
+    await Promise.all(Array.from({ length: pendingWorkers }, () => worker().finally(() => pendingWorkers--)));
+    clearTimeout(publishTimer);
     task.end();
     if (!current()) return;
     publish(set, sources);

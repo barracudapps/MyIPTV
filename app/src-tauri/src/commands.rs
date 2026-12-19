@@ -57,6 +57,70 @@ async fn get_text(st: &AppState, url: &str) -> Res<String> {
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
+/// Chaînes déjà prêtes pendant le chargement d'une source (affichage au fur et à mesure).
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SourcePartial {
+    pub channels: Vec<Channel>,
+    pub done: u64,
+    pub total: u64,
+}
+
+/// Envoi des lots partiels vers l'interface (absent : chargement en une fois).
+pub(crate) type Partial<'a> = Option<&'a (dyn Fn(SourcePartial) + Send + Sync)>;
+
+/// Taille de texte accumulée avant d'analyser et d'envoyer un nouveau lot.
+const PARTIAL_BYTES: usize = 1 << 20;
+
+/// Télécharge une liste M3U en analysant les entrées complètes au fil de l'eau : les premières
+/// chaînes s'affichent pendant que la suite arrive. Le résultat final reste l'analyse de la
+/// liste entière (ordre et dédoublonnage inchangés). Listes compressées : en une fois.
+async fn get_m3u_progressive(st: &AppState, url: &str, sid: &str, partial: Partial<'_>) -> Res<String> {
+    use futures_util::StreamExt;
+    let Some(send) = partial else { return get_text(st, url).await };
+    let up = Upstream { url: url.into(), user_agent: None, referrer: None };
+    let r = st.http.get(url).headers(up.headers()).timeout(Duration::from_secs(120)).send().await.map_err(|e| format!("Téléchargement impossible : {e}"))?;
+    if !r.status().is_success() {
+        return Err(format!("Le serveur a répondu {}", r.status()));
+    }
+    let total = r.content_length().unwrap_or(0);
+    let mut buf: Vec<u8> = Vec::with_capacity(total as usize);
+    let mut parsed = 0usize;
+    let mut header = String::new();
+    let mut progressive = true;
+    let mut body = r.bytes_stream();
+    while let Some(chunk) = body.next().await {
+        buf.extend_from_slice(&chunk.map_err(|e| format!("Téléchargement interrompu : {e}"))?);
+        if buf.starts_with(&[0x1f, 0x8b]) {
+            progressive = false;
+        }
+        if !progressive || buf.len() - parsed < PARTIAL_BYTES {
+            continue;
+        }
+        // Jusqu'au dernier saut de ligne : toujours une frontière de caractère UTF-8.
+        let Some(nl) = buf[parsed..].iter().rposition(|b| *b == b'\n') else { continue };
+        let Ok(text) = std::str::from_utf8(&buf[parsed..parsed + nl + 1]) else {
+            progressive = false;
+            continue;
+        };
+        if parsed == 0 {
+            header = iptv_core::m3u::header_line(text).to_string();
+        }
+        let cut = iptv_core::m3u::complete_prefix(text);
+        if cut == 0 {
+            continue;
+        }
+        let piece = if parsed == 0 { text[..cut].to_string() } else { format!("{header}\n{}", &text[..cut]) };
+        let pl = iptv_core::parse_m3u(&piece, sid);
+        parsed += cut;
+        if !pl.channels.is_empty() {
+            send(SourcePartial { channels: pl.channels, done: buf.len() as u64, total });
+        }
+    }
+    let bytes = maybe_gunzip(&buf).map_err(|e| e.to_string())?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
 /// JSON d'une API publique (en-tête User-Agent explicite : exigé par Radio Browser).
 pub(crate) async fn get_json(st: &AppState, url: &str, headers: Option<reqwest::header::HeaderMap>) -> Res<serde_json::Value> {
     let mut req = st.http.get(url).header(reqwest::header::USER_AGENT, "MyIPTV/0.1").timeout(Duration::from_secs(60));
@@ -71,12 +135,12 @@ pub(crate) async fn get_json(st: &AppState, url: &str, headers: Option<reqwest::
     serde_json::from_slice(&bytes).map_err(|e| format!("Réponse invalide : {e}"))
 }
 
-async fn fetch_playlist(st: &AppState, src: &Source) -> Res<Playlist> {
+async fn fetch_playlist(st: &AppState, src: &Source, partial: Partial<'_>) -> Res<Playlist> {
     use iptv_core::catalogs as cat;
     let sid = src.id.as_str();
     match &src.kind {
         SourceKind::M3uUrl { url } => {
-            let text = get_text(st, url).await?;
+            let text = get_m3u_progressive(st, url, sid, partial).await?;
             if !text.trim_start().trim_start_matches('\u{feff}').starts_with("#EXTM3U") && !text.contains("#EXTINF") {
                 return Err("Ce fichier n'est pas une playlist M3U.".into());
             }
@@ -93,9 +157,18 @@ async fn fetch_playlist(st: &AppState, src: &Source) -> Res<Playlist> {
                 let url = acc.api_url(Some(action));
                 async move { get_text(st, &url).await.ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).unwrap_or_default() }
             };
-            let (cats, streams, vcats, vstreams, scats, series) = tokio::join!(
-                json("get_live_categories"),
-                json("get_live_streams"),
+            // Directs d'abord : ils s'affichent pendant que les catalogues de films et de séries,
+            // souvent bien plus lourds, se téléchargent.
+            let live = async {
+                let (cats, streams) = tokio::join!(json("get_live_categories"), json("get_live_streams"));
+                let channels = live_channels(&acc, sid, &cats, &streams);
+                if let Some(send) = partial {
+                    send(SourcePartial { channels: channels.clone(), done: 0, total: 0 });
+                }
+                channels
+            };
+            let (channels, vcats, vstreams, scats, series) = tokio::join!(
+                live,
                 json("get_vod_categories"),
                 json("get_vod_streams"),
                 json("get_series_categories"),
@@ -103,7 +176,7 @@ async fn fetch_playlist(st: &AppState, src: &Source) -> Res<Playlist> {
             );
             let mut vod = iptv_core::xtream::vod_items(&acc, sid, &vcats, &vstreams);
             vod.extend(iptv_core::xtream::series_items(&acc, sid, &scats, &series));
-            Ok(Playlist { channels: live_channels(&acc, sid, &cats, &streams), vod, epg_urls: vec![acc.xmltv_url()] })
+            Ok(Playlist { channels, vod, epg_urls: vec![acc.xmltv_url()] })
         }
         SourceKind::Jellyfin { server, user_id, token } => {
             let headers = jellyfin_headers(token);
@@ -168,14 +241,17 @@ async fn fetch_playlist(st: &AppState, src: &Source) -> Res<Playlist> {
 
 /// Charge une source (depuis le cache si récent). Renvoie aussi l'analyse de risque.
 #[tauri::command]
-pub async fn load_source(st: St<'_>, source: Source, force: bool) -> Res<SourceResult> {
+pub async fn load_source(st: St<'_>, source: Source, force: bool, on_partial: tauri::ipc::Channel<SourcePartial>) -> Res<SourceResult> {
+    let send = Some(move |p: SourcePartial| {
+        let _ = on_partial.send(p);
+    });
     let key = stable_key(&[SOURCE_CACHE_VERSION, &serde_json::to_string(&source.kind).unwrap_or_default()]);
     let path = st.cache_dir.join("sources").join(format!("{}.json", stable_key(&[&source.id])));
     let cached: Option<CachedSource> = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).filter(|c: &CachedSource| c.key == key);
 
     let (playlist, fetched_at) = match cached {
         Some(c) if !force && now() - c.fetched_at < SOURCE_TTL => (c.playlist, c.fetched_at),
-        cached => match fetch_playlist(&st, &source).await {
+        cached => match fetch_playlist(&st, &source, send.as_ref().map(|f| f as &(dyn Fn(SourcePartial) + Send + Sync))).await {
             Ok(p) => {
                 let c = CachedSource { key, fetched_at: now(), playlist: p };
                 let _ = std::fs::write(&path, serde_json::to_vec(&c).unwrap_or_default());
@@ -204,7 +280,7 @@ pub async fn load_source(st: St<'_>, source: Source, force: bool) -> Res<SourceR
 /// Télécharge une source sans l'enregistrer, pour l'analyse de risque avant import.
 #[tauri::command]
 pub async fn preview_source(st: St<'_>, source: Source) -> Res<SourceResult> {
-    let p = fetch_playlist(&st, &source).await?;
+    let p = fetch_playlist(&st, &source, None).await?;
     let risk = iptv_core::analyze(&risk_input(&p));
     Ok(SourceResult { risk, vod_counts: counts(&p.vod), epg_urls: p.epg_urls, channels: vec![], fetched_at: now() })
 }
@@ -795,7 +871,7 @@ mod live_tests {
             ("livres", src(SourceKind::Librivox { languages: vec!["fr".into()] })),
         ];
         for (name, s) in cases {
-            let p = fetch_playlist(&st, &s).await.unwrap_or_else(|e| panic!("{name}: {e}"));
+            let p = fetch_playlist(&st, &s, None).await.unwrap_or_else(|e| panic!("{name}: {e}"));
             let first = p.vod.first().map(|i| (i.title.clone(), i.languages.clone()));
             let series: Vec<_> = p.vod.iter().filter(|i| i.kind == Some(VodKind::Series)).map(|i| format!("{} ({})", i.title, i.episodes.len())).take(8).collect();
             println!("{name}: {} contenus, ex. {first:?}, séries : {series:?}", p.vod.len());

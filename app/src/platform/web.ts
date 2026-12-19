@@ -1,3 +1,4 @@
+import { readM3uProgressive } from "../lib/m3uStream";
 import { t } from "../lib/t";
 import type { Backend } from ".";
 import type { Handoff } from "../types";
@@ -116,11 +117,17 @@ export async function createWebBackend(): Promise<Backend> {
   type Loaded = { channels: Channel[]; epgUrls: string[]; vod: VodItem[] };
 
   /** Mêmes sources que l'application native, avec les analyseurs du cœur en WebAssembly. */
-  async function fetchSource(source: Parameters<Backend["loadSource"]>[0]): Promise<Loaded> {
+  async function fetchSource(source: Parameters<Backend["loadSource"]>[0], onPartial?: Parameters<Backend["loadSource"]>[2]): Promise<Loaded> {
     const sid = source.id;
     switch (source.kind) {
       case "m3uUrl": {
-        const pl = w.parseM3u(await fetchText(source.url), sid) as Loaded;
+        // Premières chaînes affichées pendant le téléchargement, puis analyse de la liste entière.
+        const r = await fetch(source.url).catch(() => {
+          throw new Error(t("Téléchargement impossible (le serveur n'autorise peut-être pas l'accès depuis le navigateur)."));
+        });
+        if (!r.ok) throw new Error(t("Le serveur a répondu {status}", { status: r.status }));
+        const text = onPartial ? await readM3uProgressive(r, (chunk, p) => onPartial({ channels: w.parseM3u(chunk, sid).channels, ...p })) : await r.text();
+        const pl = w.parseM3u(text, sid) as Loaded;
         return { channels: pl.channels, epgUrls: pl.epgUrls, vod: pl.vod ?? [] };
       }
       case "m3uText": {
@@ -130,9 +137,11 @@ export async function createWebBackend(): Promise<Backend> {
       case "xtream": {
         const { server, username, password } = source;
         const api = (action: string) => fetchText(w.xtreamApiUrl(server, username, password, action)).catch(() => "[]");
-        const [cats, streams, vcats, vstreams, scats, series] = await Promise.all(
-          ["get_live_categories", "get_live_streams", "get_vod_categories", "get_vod_streams", "get_series_categories", "get_series"].map(api),
-        );
+        // Directs d'abord : affichés pendant que les catalogues de films et séries arrivent.
+        const vodTexts = Promise.all(["get_vod_categories", "get_vod_streams", "get_series_categories", "get_series"].map(api));
+        const [cats, streams] = await Promise.all(["get_live_categories", "get_live_streams"].map(api));
+        if (onPartial && streams !== "[]") onPartial({ channels: w.xtreamChannels(server, username, password, source.output ?? "m3u8", sid, cats, streams), done: 0, total: 0 });
+        const [vcats, vstreams, scats, series] = await vodTexts;
         if (streams === "[]" && vstreams === "[]" && series === "[]") throw new Error(t("Serveur Xtream injoignable ou identifiants refusés."));
         return {
           channels: w.xtreamChannels(server, username, password, source.output ?? "m3u8", sid, cats, streams),
@@ -228,8 +237,8 @@ export async function createWebBackend(): Promise<Backend> {
   return {
     name: "web",
     diskTimeshift: false,
-    async loadSource(source) {
-      const pl = await fetchSource(source);
+    async loadSource(source, _force, onPartial) {
+      const pl = await fetchSource(source, onPartial);
       loaded.set(source.id, pl.channels);
       w.setVod(source.id, pl.vod);
       return { channels: pl.channels, vodCounts: vodCounts(pl.vod), epgUrls: [...pl.epgUrls, ...source.epgUrls], risk: w.analyzeRisk(pl.channels), fetchedAt: now() };
