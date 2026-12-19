@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { getBackend } from "../platform";
-import { Hls, loadEngines, mpegts } from "../lib/engines";
+import { attachSecondary, loadEngines } from "../lib/engines";
 import { useVisibleChannels } from "../lib/hooks";
 import { displayName, streamsOf } from "../lib/variants";
 import { useLibrary } from "../store/library";
@@ -96,24 +96,7 @@ function Tile({ index, channel, hearing }: { index: number; channel: Channel; he
       const info = await (await getBackend()).openStream({ url: s.url, userAgent: s.userAgent, referrer: s.referrer });
       await loadEngines(info);
       if (cancelled) return;
-      if (info.kind === "hls" && Hls?.isSupported()) {
-        // Tuiles petites : qualité limitée à la taille affichée, tampon court.
-        const hls = new Hls({ capLevelToPlayerSize: true, maxBufferLength: 12, backBufferLength: 10, enableWorker: true });
-        hls.on(Hls.Events.ERROR, (_e, d) => d.fatal && fail(t("La chaîne ne répond pas.")));
-        hls.loadSource(info.url);
-        hls.attachMedia(v);
-        destroy = () => hls.destroy();
-      } else if (info.kind === "mpegts" && mpegts?.getFeatureList().mseLivePlayback) {
-        const p = mpegts.createPlayer({ type: "mpegts", isLive: true, url: info.url }, { lazyLoad: false, liveBufferLatencyChasing: true });
-        p.on(mpegts.Events.ERROR, () => fail(t("La chaîne ne répond pas.")));
-        p.attachMediaElement(v);
-        p.load();
-        destroy = () => (p.unload(), p.detachMediaElement(), p.destroy());
-      } else if (info.kind === "hls" || info.kind === "mpegts" || info.kind === "native") {
-        v.src = info.url;
-        v.onerror = () => fail(t("Flux illisible."));
-        destroy = () => (v.removeAttribute("src"), v.load());
-      } else throw new Error(t("Cette chaîne ne peut pas s'afficher en multivue."));
+      destroy = attachSecondary(v, info, (m) => fail(m === "error" ? t("La chaîne ne répond pas.") : m), t("Cette chaîne ne peut pas s'afficher en multivue."));
       v.play().catch(() => undefined);
     })().catch((e) => !cancelled && fail(e instanceof Error ? e.message : String(e)));
     return () => {

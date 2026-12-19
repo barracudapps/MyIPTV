@@ -7,6 +7,7 @@ import { useActiveProfile, useSettings, themeFor } from "../store/settings";
 import { useUi } from "../store/ui";
 import { unlockAdult, useAdultChannelCount, useNow, useVisibleChannels } from "../lib/hooks";
 import { ADULT_GROUP, channelGroups } from "../lib/parental";
+import { previewHandlers } from "../lib/preview";
 import { current, fmtTime, normalize, nowSec } from "../lib/util";
 import type { Channel, Programme } from "../types";
 import { ChannelLogo } from "./ChannelLogo";
@@ -374,12 +375,20 @@ function FavButton({ channel, fav }: { channel: Channel; fav: boolean }) {
   );
 }
 
+/** Taille des logos du thème, lue une fois par thème (et non à chaque ligne affichée). */
+let logoCache: { theme: string; size: number } | null = null;
+function logoSize(): number {
+  const theme = document.documentElement.getAttribute("style") ?? "";
+  if (logoCache?.theme !== theme) logoCache = { theme, size: parseInt(getComputedStyle(document.documentElement).getPropertyValue("--logo")) || 40 };
+  return logoCache.size;
+}
+
 function ChannelRow({ channel, list, showNowNext, showProgress }: { channel: Channel; list: Channel[]; showNowNext: boolean; showProgress: boolean }) {
   const { playing, prog, next, now, fav } = useChannelState(channel);
-  const logo = parseInt(getComputedStyle(document.documentElement).getPropertyValue("--logo")) || 40;
+  const logo = logoSize();
   return (
     <div className={`channel-row ${playing ? "playing" : ""}`}>
-      <button className="channel-main" onClick={() => usePlayer.getState().play(channel, { zapList: list })}>
+      <button className="channel-main" onClick={() => usePlayer.getState().play(channel, { zapList: list })} {...previewHandlers(channel.id, { kind: "channel", channel })}>
         <span className="logo-wrap">
           <ChannelLogo channel={channel} size={logo} />
           <LangBadge langs={channel.languages} max={1} />
@@ -424,7 +433,7 @@ function ChannelTile({ channel, list }: { channel: Channel; list: Channel[] }) {
   const { playing, prog, fav } = useChannelState(channel);
   return (
     <div className={`channel-tile ${playing ? "playing" : ""}`}>
-      <button className="tile-main" onClick={() => usePlayer.getState().play(channel, { zapList: list })} title={prog ? `${channel.name} — ${prog.title}` : channel.name}>
+      <button className="tile-main" onClick={() => usePlayer.getState().play(channel, { zapList: list })} title={prog ? `${channel.name} — ${prog.title}` : channel.name} {...previewHandlers(channel.id, { kind: "channel", channel })}>
         <span className="logo-wrap">
           <ChannelLogo channel={channel} size={64} />
           <LangBadge langs={channel.languages} />

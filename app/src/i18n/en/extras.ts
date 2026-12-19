@@ -42,6 +42,14 @@ const EN: Record<string, string> = {
   "Reprise depuis {name}…": "Resuming from {name}…",
   "Code du foyer différent sur cet appareil.": "That device uses a different household code.",
   "Réception désactivée sur cet appareil.": "Receiving is off on that device.",
+  "Revenir à {name} (P)": "Back to {name} (P)",
+  "Mise en veille": "Sleep timer",
+  "Arrêt dans {n} min.": "Stopping in {n} min.",
+  "Arrêter la lecture automatiquement après :": "Stop playback automatically after:",
+  "{n} min": "{n} min",
+  "Aperçu au survol": "Preview on hover",
+  "La chaîne ou la bande-annonce se lance en petit et sans le son après un instant sur une tuile, et s'arrête dès que vous la quittez. Une seule à la fois, jamais pendant une lecture.": "The channel or trailer starts small and muted after a moment on a tile, and stops as soon as you leave it. One at a time, never during playback.",
+  "Minuterie de mise en veille : lecture arrêtée.": "Sleep timer: playback stopped.",
 };
 
 export default EN;

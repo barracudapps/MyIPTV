@@ -19,6 +19,7 @@ import { preloadEngines } from "./lib/engines";
 import { importHistory } from "./lib/trakt";
 import { ActivityBar } from "./components/ActivityIndicator";
 import { UpdateBanner } from "./components/Updates";
+import { PreviewLayer } from "./components/PreviewLayer";
 import { ReminderAlerts } from "./components/Reminders";
 import { installRemote } from "./lib/remote";
 import { installHandoff } from "./lib/handoff";
@@ -201,6 +202,7 @@ export default function App() {
       <Toasts />
       <ActivityBar />
       <UpdateBanner />
+      <PreviewLayer />
       <ReminderAlerts />
     </div>
   );

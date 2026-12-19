@@ -37,6 +37,8 @@ export interface PlaybackSettings {
   autoEpg?: boolean;
   /** Mode « Hacker » : mesures techniques par-dessus le lecteur. */
   hacker?: boolean;
+  /** Aperçu muet d'une chaîne ou d'une bande-annonce au survol / au focus (absent = activé). */
+  preview?: boolean;
 }
 
 export interface MetaSettings {

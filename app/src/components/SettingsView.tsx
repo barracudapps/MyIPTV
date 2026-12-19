@@ -442,6 +442,12 @@ function PlaybackSettings() {
         checked={!!pb.hacker}
         onChange={(v) => set({ hacker: v })}
       />
+      <Toggle
+        label={t("Aperçu au survol")}
+        hint={t("La chaîne ou la bande-annonce se lance en petit et sans le son après un instant sur une tuile, et s'arrête dès que vous la quittez. Une seule à la fois, jamais pendant une lecture.")}
+        checked={pb.preview !== false}
+        onChange={(v) => set({ preview: v })}
+      />
       <Toggle label={t("Reprendre la dernière chaîne au démarrage")} checked={pb.resumeLastChannel} onChange={(v) => set({ resumeLastChannel: v })} />
       <Toggle label={t("Mini-lecteur automatique")} hint={t("La vidéo continue en petit quand vous allez sur le guide, la recherche ou les réglages.")} checked={pb.autoMiniPlayer} onChange={(v) => set({ autoMiniPlayer: v })} />
       <HistorySettings />

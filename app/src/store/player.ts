@@ -52,12 +52,20 @@ interface PlayerState {
   /** Liste utilisée pour zapper (chaîne précédente/suivante). */
   zapList: Channel[];
   token: number;
+  /** Chaîne regardée juste avant la chaîne en cours (touche « chaîne précédente »). */
+  previousChannel: Channel | null;
+  /** Minuterie de mise en veille : heure d'arrêt (ms), ou null. */
+  sleepAt: number | null;
 
   play(ch: Channel, opts?: { zapList?: Channel[]; forceRemux?: boolean }): Promise<void>;
   playCatchup(ch: Channel, prog: Programme, forceRemux?: boolean): Promise<void>;
   playMedia(item: VodItem, opts?: { episode?: Episode; queue?: Episode[]; resumeAt?: number; age?: number; forceRemux?: boolean; copy?: number }): Promise<void>;
   nextEpisode(): boolean;
   zap(delta: number): void;
+  /** Revient à la chaîne regardée juste avant (et inversement). */
+  recall(): void;
+  /** Arrête la lecture dans `minutes` (0 : annule). */
+  setSleep(minutes: number): void;
   stop(): Promise<void>;
   setMode(m: PlayerMode): void;
   /** Relance ; `forceRemux` : passer par ffmpeg après un échec du flux direct. */
@@ -207,6 +215,8 @@ function tryEpisodeElsewhere(reason: string): boolean {
   return true;
 }
 
+let sleepTimer: ReturnType<typeof setTimeout> | undefined;
+
 function activeProfile(): Profile | undefined {
   const s = useSettings.getState();
   return s.profiles.find((p) => p.id === s.activeProfileId);
@@ -244,6 +254,8 @@ export const usePlayer = create<PlayerState>()((set, get) => ({
   error: null,
   mode: "hidden",
   zapList: [],
+  previousChannel: null,
+  sleepAt: null,
   token: 0,
   streams: [],
   streamIndex: 0,
@@ -256,6 +268,7 @@ export const usePlayer = create<PlayerState>()((set, get) => ({
     const token = get().token + 1;
     const zapping = get().channel != null && get().media == null && get().channel?.id !== ch.id;
     set({
+      previousChannel: zapping ? get().channel : get().previousChannel,
       channel: ch,
       media: null,
       catchup: null,
@@ -406,6 +419,25 @@ export const usePlayer = create<PlayerState>()((set, get) => ({
     return true;
   },
 
+  recall() {
+    const prev = get().previousChannel;
+    if (prev) void get().play(prev);
+  },
+  setSleep(minutes) {
+    clearTimeout(sleepTimer);
+    if (!minutes) {
+      set({ sleepAt: null });
+      return;
+    }
+    const at = Date.now() + minutes * 60_000;
+    set({ sleepAt: at });
+    // setTimeout plutôt qu'une minuterie visible : l'arrêt doit aussi se faire fenêtre réduite.
+    sleepTimer = setTimeout(() => {
+      set({ sleepAt: null });
+      void get().stop();
+      useUi.getState().toast(t("Minuterie de mise en veille : lecture arrêtée."), "info");
+    }, minutes * 60_000);
+  },
   zap(delta) {
     const { zapList, channel } = get();
     if (!zapList.length || !channel) return;

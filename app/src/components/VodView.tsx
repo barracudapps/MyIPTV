@@ -1,3 +1,4 @@
+import { previewHandlers } from "../lib/preview";
 import { unlockAdult } from "../lib/hooks";
 import { LazyImg } from "./LazyImg";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -32,8 +33,11 @@ export function VodCard({ item, progress }: { item: VodItem; progress?: number }
   const fav = profile?.vodFavorites.includes(item.id);
   const stars = profile?.ratings[item.id];
   const [broken, setBroken] = useState(false);
+  // Bande-annonce en aperçu seulement quand l'utilisateur a configuré TMDB.
+  const hasTmdb = useSettings((s) => !!s.meta.tmdb);
+  const preview = hasTmdb && item.trailer && !item.adult ? previewHandlers(`t:${item.id}`, { kind: "trailer", youtubeKey: item.trailer }) : {};
   return (
-    <button className={`vod-card shape-${meta.shape}`} onClick={() => openItem(item)} title={item.year ? `${item.title} (${item.year})` : item.title}>
+    <button className={`vod-card shape-${meta.shape}`} onClick={() => openItem(item)} title={item.year ? `${item.title} (${item.year})` : item.title} {...preview}>
       <span className="vod-poster">
         {item.poster && !broken ? (
           <LazyImg src={item.poster} alt="" referrerPolicy="no-referrer" onError={() => setBroken(true)} />

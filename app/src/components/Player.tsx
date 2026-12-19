@@ -1,3 +1,4 @@
+import { useNow } from "../lib/hooks";
 import { visibleInterval } from "../lib/visible";
 import { displayName } from "../lib/variants";
 import { scrobble } from "../lib/trakt";
@@ -145,10 +146,10 @@ function isAudioOnly() {
   return k === "radio" || k === "music" || k === "podcast" || k === "audiobook";
 }
 
-type Panel = null | "audio" | "subtitles" | "quality" | "picture" | "sound" | "speed" | "buffer" | "sources";
+type Panel = null | "audio" | "subtitles" | "quality" | "picture" | "sound" | "speed" | "buffer" | "sources" | "sleep";
 
 export function Player() {
-  const { channel, media, info, catchup, loading, error, mode, setMode, stop, retry, zap, nextEpisode, streams, streamIndex, probing } = usePlayer();
+  const { channel, media, info, catchup, loading, error, mode, setMode, stop, retry, zap, nextEpisode, streams, streamIndex, probing, previousChannel, recall } = usePlayer();
   const view = useUi((s) => s.view);
   const setView = useUi((s) => s.setView);
   const profile = useActiveProfile();
@@ -585,6 +586,11 @@ export function Player() {
         case "MediaPlayPause":
           togglePlay();
           break;
+        // Chaîne précédente au sens « dernière regardée » (touche PRE-CH des télécommandes).
+        case "p":
+        case "PreCh":
+          recall();
+          break;
         case "MediaPlay":
           videoRef.current?.play().catch(() => undefined);
           break;
@@ -876,6 +882,11 @@ export function Player() {
                 <Icon name="prev" />
               </button>
             )}
+            {channel && previousChannel && previousChannel.id !== channel.id && (
+              <button className="icon-btn" title={t("Revenir à {name} (P)", { name: previousChannel.name })} onClick={recall}>
+                <Icon name="replay" />
+              </button>
+            )}
             {seekable && (
               <button className="icon-btn" title={t("Reculer de 10 s")} onClick={() => seekBy(-10)}>
                 <Icon name="back30" />
@@ -960,6 +971,7 @@ export function Player() {
                 ["speed", t("Vitesse"), !isLiveStream],
                 ["buffer", t("Pause du direct"), channel != null && !catchup && prefsTimeshift],
                 ["sources", t("Sources ({n})", { n: streams.length }), !catchup && !media?.episode && streams.length > 1],
+                ["sleep", t("Mise en veille"), true],
               ] as [Panel, string, boolean][]
             )
               .filter(([, , shown]) => shown)
@@ -1113,6 +1125,7 @@ export function Player() {
                 </button>
               </>
             )}
+            {panel === "sleep" && <SleepPanel />}
             {panel === "speed" &&
               [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].map((s) => (
                 <button
@@ -1145,5 +1158,27 @@ function RecButton({ channel, prog }: { channel: import("../types").Channel; pro
     >
       <Icon name="rec" />
     </button>
+  );
+}
+
+/** Minuterie de mise en veille : la lecture s'arrête au bout du délai choisi. */
+function SleepPanel() {
+  const sleepAt = usePlayer((s) => s.sleepAt);
+  const setSleep = usePlayer((s) => s.setSleep);
+  const left = useNow(15_000) && sleepAt ? Math.max(1, Math.round((sleepAt - Date.now()) / 60_000)) : 0;
+  return (
+    <>
+      <p className="dim small">{sleepAt ? t("Arrêt dans {n} min.", { n: left }) : t("Arrêter la lecture automatiquement après :")}</p>
+      {[15, 30, 45, 60, 90, 120].map((m) => (
+        <button key={m} className="opt small" onClick={() => setSleep(m)}>
+          {t("{n} min", { n: m })}
+        </button>
+      ))}
+      {sleepAt && (
+        <button className="opt small" onClick={() => setSleep(0)}>
+          {t("Annuler")}
+        </button>
+      )}
+    </>
   );
 }
