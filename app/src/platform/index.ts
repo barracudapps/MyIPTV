@@ -1,5 +1,6 @@
 import type { RecInfo, Recording } from "../types";
 import type { VodItem } from "../types";
+import type { Handoff, HandoffPeer } from "../types";
 import type { Channel, EpgStats, MetaKeys, PersonView, PlayInfo, PlayRequest, Programme, SearchField, Source, SourceResult, VodDetail, VodFacets, VodKind, VodPage, VodQuery } from "../types";
 
 export interface SysStats {
@@ -122,6 +123,17 @@ export interface Backend {
   saveFile?(name: string, content: string): Promise<string>;
   /** Processeur et mémoire de l'application (mode Hacker) : appareils natifs seulement. */
   sysStats?(): Promise<SysStats>;
+  /** Reprise entre appareils : écoute, annonce et découverte réseau (appareils natifs seulement). */
+  handoff?: {
+    start(code: string, name: string, deviceId: string): Promise<number>;
+    stop(): Promise<void>;
+    publish(state: Handoff | null): Promise<void>;
+    discover(code: string, deviceId: string): Promise<HandoffPeer[]>;
+  };
+  /** Demande à un appareil natif de reprendre une lecture (message chiffré avec le code du foyer). */
+  handoffSend(code: string, host: string, port: number, payload: Handoff): Promise<void>;
+  /** Ce qui est en lecture sur un appareil natif ; `null` : rien. */
+  handoffFetch(code: string, host: string, port: number): Promise<Handoff | null>;
   /** Récupère et déchiffre la configuration partagée par un autre appareil. */
   shareFetch(address: string, code: string): Promise<string>;
   /** Test rapide d'un flux : répond-il, et en combien de temps ? */

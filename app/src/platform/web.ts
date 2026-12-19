@@ -1,5 +1,6 @@
 import { t } from "../lib/t";
 import type { Backend } from ".";
+import type { Handoff } from "../types";
 import type { Channel, Credit, PlayInfo, SourceResult, StreamKind, VodDetail, VodFacets, VodItem, VodKind, VodPage, VodQuery } from "../types";
 
 /**
@@ -10,6 +11,8 @@ import type { Channel, Credit, PlayInfo, SourceResult, StreamKind, VodDetail, Vo
 type Wasm = {
   default: (input?: unknown) => Promise<unknown>;
   parseM3u(text: string, sourceId: string): { channels: Channel[]; epgUrls: string[] };
+  handoffSeal(code: string, json: string, nonce: Uint8Array): Uint8Array;
+  handoffReceive(code: string, data: Uint8Array, now: number): Handoff;
   xtreamApiUrl(server: string, user: string, pass: string, action?: string): string;
   xtreamXmltvUrl(server: string, user: string, pass: string): string;
   xtreamChannels(server: string, user: string, pass: string, output: string, sourceId: string, cats: string, streams: string): Channel[];
@@ -400,6 +403,27 @@ export async function createWebBackend(): Promise<Backend> {
         clearTimeout(timer);
       }
     },
+    // Reprise entre appareils : la TV ne peut pas écouter, elle envoie et interroge un appareil natif.
+    async handoffSend(code, host, port, payload) {
+      const nonce = new Uint8Array(12);
+      crypto.getRandomValues(nonce);
+      const body = w.handoffSeal(code, JSON.stringify(payload), nonce);
+      const r = await fetch(`${handoffBase(host, port)}/myiptv-handoff/play`, { method: "POST", body, headers: { "Content-Type": "application/octet-stream" } }).catch(() => {
+        throw new Error(t("Appareil injoignable : vérifiez l'adresse et que les deux appareils sont sur le même réseau."));
+      });
+      if (r.status === 403) throw new Error(t("Code du foyer différent sur cet appareil."));
+      if (r.status === 503) throw new Error(t("Réception désactivée sur cet appareil."));
+      if (!r.ok) throw new Error(t("L'appareil a répondu {status}.", { status: r.status }));
+    },
+    async handoffFetch(code, host, port) {
+      const r = await fetch(`${handoffBase(host, port)}/myiptv-handoff/now`, { cache: "no-store" }).catch(() => {
+        throw new Error(t("Appareil injoignable : vérifiez l'adresse et que les deux appareils sont sur le même réseau."));
+      });
+      if (r.status === 204) return null;
+      if (r.status === 503) throw new Error(t("Réception désactivée sur cet appareil."));
+      if (!r.ok) throw new Error(t("L'appareil a répondu {status}.", { status: r.status }));
+      return w.handoffReceive(code, new Uint8Array(await r.arrayBuffer()), Math.floor(Date.now() / 1000));
+    },
     async shareFetch(address, code) {
       let base = address.trim().replace(/\/+$/, "");
       if (!/^https?:\/\//.test(base)) base = `http://${base}`;
@@ -431,4 +455,8 @@ export async function createWebBackend(): Promise<Backend> {
     },
     async stop() {},
   };
+}
+
+function handoffBase(host: string, port: number): string {
+  return host.includes(":") && !host.startsWith("[") ? `http://[${host}]:${port}` : `http://${host}:${port}`;
 }

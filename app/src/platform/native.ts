@@ -36,6 +36,14 @@ export function createNativeBackend(): Backend {
       stop: () => invoke("share_stop"),
     },
     sysStats: () => invoke("sys_stats"),
+    handoff: {
+      start: (code, name, deviceId) => invoke("handoff_start", { code, name, deviceId }),
+      stop: () => invoke("handoff_stop"),
+      publish: (state) => invoke("handoff_publish", { state }),
+      discover: (code, deviceId) => invoke("handoff_discover", { code, deviceId }),
+    },
+    handoffSend: (code, host, port, payload) => invoke("handoff_send", { code, host, port, payload }),
+    handoffFetch: (code, host, port) => invoke("handoff_fetch", { code, host, port }),
     remote: {
       start: () => invoke("remote_start"),
       stop: () => invoke("remote_stop"),

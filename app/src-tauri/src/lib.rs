@@ -1,4 +1,5 @@
 mod commands;
+mod handoff;
 mod library;
 mod recorder;
 mod remote;
@@ -48,6 +49,7 @@ pub fn run() {
             app.manage(Arc::new(remote::RemoteState::default()));
             app.manage(Arc::new(cast::CastState::default()));
             app.manage(stats::StatsState::default());
+            app.manage(Arc::new(handoff::HandoffState::default()));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -91,6 +93,13 @@ pub fn run() {
             remote::remote_active,
             remote::remote_publish,
             update::latest_release,
+            handoff::handoff_start,
+            handoff::handoff_stop,
+            handoff::handoff_publish,
+            handoff::handoff_discover,
+            handoff::handoff_send,
+            handoff::handoff_fetch,
+            handoff::handoff_port,
             update::download_apk,
         ])
         .run(tauri::generate_context!())

@@ -31,7 +31,7 @@ pub fn code_from_random(random: &[u8]) -> String {
     format!("{}-{}", &raw[..4], &raw[4..])
 }
 
-fn stretch(label: &str, code: &str) -> [u8; 32] {
+pub(crate) fn stretch(label: &str, code: &str) -> [u8; 32] {
     let mut h: [u8; 32] = Sha256::digest(format!("myiptv-share-{label}:{}", normalize_code(code))).into();
     for _ in 0..ROUNDS {
         h = Sha256::digest(h).into();

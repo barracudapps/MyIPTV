@@ -3,6 +3,7 @@ import type { Profile } from "./parental";
 import type { Theme } from "./themes";
 import type { Source } from "../types";
 import { t } from "./t";
+import { useHandoff } from "./handoff";
 import { useSettings, type FunSettings, type MetaSettings, type ParentalSettings, type PlaybackSettings } from "../store/settings";
 
 /** Configuration échangée entre deux appareils (chiffrée pendant le transfert). */
@@ -19,6 +20,8 @@ export interface SharePayload {
     fun: FunSettings;
     hiddenSections: string[];
     parental: Omit<ParentalSettings, "adultEnabled">;
+    /** Code du foyer de la reprise entre appareils : l'appareil configuré rejoint le foyer. */
+    handoffCode?: string;
   };
 }
 
@@ -50,7 +53,7 @@ export async function buildPayload(choice: ShareChoice): Promise<SharePayload> {
     meta: choice.meta && hasKeys ? s.meta : undefined,
     profiles: choice.profiles ? s.profiles.map((p) => ({ ...p, history: choice.history ? p.history : [] })) : undefined,
     themes: choice.themes && s.customThemes.length ? s.customThemes : undefined,
-    settings: choice.settings ? { playback: s.playback, fun: s.fun, hiddenSections: s.hiddenSections, parental } : undefined,
+    settings: choice.settings ? { playback: s.playback, fun: s.fun, hiddenSections: s.hiddenSections, parental, handoffCode: useHandoff.getState().code } : undefined,
   };
 }
 
@@ -114,6 +117,7 @@ export function applyPayload(p: SharePayload, choice: Omit<ShareChoice, "sourceI
     patch.hiddenSections = p.settings.hiddenSections;
     // Le contenu adulte n'est jamais activé à distance.
     patch.parental = { ...s.parental, ...p.settings.parental, adultEnabled: s.parental.adultEnabled };
+    if (p.settings.handoffCode) void useHandoff.getState().set({ code: p.settings.handoffCode });
     result.settings = true;
   }
   useSettings.setState(patch);

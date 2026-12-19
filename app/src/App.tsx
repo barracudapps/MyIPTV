@@ -21,6 +21,7 @@ import { ActivityBar } from "./components/ActivityIndicator";
 import { UpdateBanner } from "./components/Updates";
 import { ReminderAlerts } from "./components/Reminders";
 import { installRemote } from "./lib/remote";
+import { installHandoff } from "./lib/handoff";
 import type { VodKind } from "./types";
 import { t } from "./lib/t";
 
@@ -57,6 +58,7 @@ export default function App() {
 
   useEffect(preloadEngines, []);
   useEffect(installRemote, []);
+  useEffect(installHandoff, []);
 
   // Mode Hacker : Ctrl (ou Cmd) + Maj + H.
   useEffect(() => {

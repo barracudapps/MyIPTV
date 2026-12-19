@@ -99,6 +99,42 @@ pub fn share_id(code: &str) -> String {
     crate::share::share_id(code)
 }
 
+thread_local! {
+    /// Clé du foyer déjà dérivée (100 000 tours de SHA-256 : trop lent à refaire à chaque message).
+    static HANDOFF_KEY: RefCell<Option<(String, [u8; 32])>> = RefCell::new(None);
+}
+
+fn handoff_key(code: &str) -> [u8; 32] {
+    HANDOFF_KEY.with(|k| {
+        let mut k = k.borrow_mut();
+        match k.as_ref() {
+            Some((c, key)) if c == code => *key,
+            _ => {
+                let key = crate::handoff::household_key(code);
+                *k = Some((code.to_string(), key));
+                key
+            }
+        }
+    })
+}
+
+/// Reprise entre appareils : message chiffré avec le code du foyer (nonce aléatoire fourni par JS).
+#[wasm_bindgen(js_name = handoffSeal)]
+pub fn handoff_seal(code: &str, json: &str, nonce: &[u8]) -> Result<Vec<u8>, JsValue> {
+    let nonce: [u8; 12] = nonce.try_into().map_err(|_| err("nonce de 12 octets attendu"))?;
+    Ok(crate::handoff::seal(&handoff_key(code), json.as_bytes(), nonce))
+}
+
+#[wasm_bindgen(js_name = handoffReceive)]
+pub fn handoff_receive(code: &str, data: &[u8], now: f64) -> Result<JsValue, JsValue> {
+    to_js(&crate::handoff::receive(&handoff_key(code), data, now as i64).map_err(err)?)
+}
+
+#[wasm_bindgen(js_name = handoffTag)]
+pub fn handoff_tag(code: &str) -> String {
+    crate::handoff::household_tag(code)
+}
+
 #[wasm_bindgen(js_name = shareOpen)]
 pub fn share_open(code: &str, data: &[u8]) -> Result<String, JsValue> {
     let plain = crate::share::open(code, data).map_err(err)?;

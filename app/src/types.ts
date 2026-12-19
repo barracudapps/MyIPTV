@@ -292,3 +292,24 @@ export interface RecInfo {
   ffmpeg: boolean;
   base: string;
 }
+
+/** Reprise d'un appareil à l'autre : de quoi retrouver le contenu dans les sources du récepteur. */
+export interface Handoff {
+  kind: "live" | "vod" | "none";
+  from: string;
+  at: number;
+  ids?: string[];
+  name?: string;
+  tvgId?: string;
+  episodeId?: string;
+  position?: number;
+}
+
+/** Appareil MyIPTV du réseau local. */
+export interface HandoffPeer {
+  id: string;
+  name: string;
+  host: string;
+  port: number;
+  sameHousehold: boolean;
+}

@@ -2,6 +2,7 @@ import { visibleInterval } from "../lib/visible";
 import { displayName } from "../lib/variants";
 import { scrobble } from "../lib/trakt";
 import { CastBar, CastDialog } from "./CastDialog";
+import { HandoffDialog } from "./HandoffDialog";
 import { HackerOverlay } from "./HackerOverlay";
 import { BufferChoice, MEMORY_MAX_MINUTES } from "./BufferChoice";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -156,6 +157,7 @@ export function Player() {
   const prefsTimeshift = useSettings((s) => s.playback.timeshift);
   const source = usePlayer((s) => s.source);
   const [castOpen, setCastOpen] = useState(false);
+  const [handoffOpen, setHandoffOpen] = useState(false);
   const hacker = useSettings((s) => !!s.playback.hacker);
   const sources = useSettings((s) => s.sources);
   const sourceNames = useMemo(() => new Map(sources.map((x) => [x.id, x.name])), [sources]);
@@ -788,6 +790,7 @@ export function Player() {
       {!small && <CastBar />}
       {hacker && !small && <HackerOverlay video={videoRef.current} engine={engineRef} />}
       {castOpen && <CastDialog video={videoRef.current} onClose={() => setCastOpen(false)} />}
+      {handoffOpen && <HandoffDialog onClose={() => setHandoffOpen(false)} />}
 
       {nextIn != null && (
         <div className="next-up">
@@ -925,6 +928,9 @@ export function Player() {
             )}
             <button className={`icon-btn ${panel ? "active" : ""}`} title={t("Réglages de lecture")} onClick={() => setPanel(panel ? null : tracks.audio.length > 1 || (info?.audioTracks?.length ?? 0) > 1 ? "audio" : tracks.qualities.length > 1 ? "quality" : "picture")}>
               <Icon name="sliders" />
+            </button>
+            <button className="icon-btn" title={t("Continuer sur un autre appareil MyIPTV")} onClick={() => setHandoffOpen(true)}>
+              <Icon name="handoff" />
             </button>
             {source && (
               <button className="icon-btn" title={t("Diffuser sur un autre écran (téléviseur, Chromecast…)")} onClick={() => setCastOpen(true)}>
