@@ -2,7 +2,7 @@ import { IdDeduper, completePrefix, dropKnownEntries, headerLine, isIptvOrgList,
 import { contentHash } from "../lib/sourceKey";
 import { whenIdle, yieldToMain } from "../lib/sched";
 import { t } from "../lib/t";
-import { channelKey, clearCache, deleteCache, deleteGuide, putCache, putGuide, readCache, readGuide, touchCache, cacheUsage, vodForCache, type CachedSource, type Codec, type GuideEntry } from "../lib/sourceCache";
+import { channelKey, clearCache, deleteCache, deleteGuide, putCache, putGuide, readCache, readGuide, resetCache, touchCache, cacheUsage, vodForCache, type CachedSource, type Codec, type GuideEntry, type SourceToCache } from "../lib/sourceCache";
 import type { Backend, CachedLoad, LoadOptions, SourcePartial } from ".";
 import type { EpgStats, Handoff } from "../types";
 import type { Channel, Credit, PlayInfo, RiskReport, StreamKind, VodDetail, VodFacets, VodItem, VodKind, VodPage, VodQuery } from "../types";
@@ -125,6 +125,12 @@ const HAS_WASM = typeof WebAssembly === "object";
 const GUIDE_MAX_AGE = 20 * 3600 * 1000;
 /** Guide en cache au-delà duquel il est repris sans résumés (octets compressés). */
 const GUIDE_MAX_BYTES = 1_200_000;
+/**
+ * Place que le cache s'autorise sur TV (octets compressés) : le quota d'une TV Samsung 2018 est de
+ * 5 à 7,5 Mo pour toute l'application et une base pleine refuse toute écriture. Au-delà, les
+ * sources ne sont plus rangées (rechargées au lancement suivant) ; le guide passe après elles.
+ */
+const TV_CACHE_BUDGET = 4_500_000;
 
 export function createWebCore(w: Wasm, env: CoreEnv): Backend {
   /**
@@ -143,6 +149,28 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
   /** Pause entre deux tranches : les autres requêtes passent ; sur le fil de l'interface, les touches. */
   const pause = (): Promise<void> => (env.worker || !env.tv ? yieldToMain() : whenIdle(1500));
   const codec: Codec = { gzip: (b) => w.gzip(b), gunzip: (b) => w.gunzip(b) };
+  /** Octets rangés par source (tenue du budget sur TV). */
+  const stored = new Map<string, number>();
+  const storedTotal = () => {
+    let n = 0;
+    for (const v of stored.values()) n += v;
+    return n;
+  };
+  const budget = env.tv ? TV_CACHE_BUDGET : Infinity;
+  /** Range une source si le budget le permet ; sinon l'enregistrement précédent est retiré. */
+  async function store(id: string, value: SourceToCache) {
+    const before = stored.get(id) ?? 0;
+    // Estimation avant compression (~5:1) ; la taille exacte est notée après écriture.
+    const guess = value.channels.length * 40 + (value.vodJson?.length ?? 0) / 5;
+    if (storedTotal() - before + guess > budget) {
+      stored.delete(id);
+      if (before) await deleteCache([id]);
+      return;
+    }
+    const n = await putCache(codec, id, value);
+    if (n) stored.set(id, n);
+    else stored.delete(id);
+  }
   const loaded = new Map<string, Channel[]>();
   /** Sources dont des films, séries ou radios sont dans l'index du cœur. */
   const withVod = new Set<string>();
@@ -432,23 +460,22 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
   }
 
   /**
-   * Sources du cache au format précédent, réécrites compressées quand rien d'autre ne presse, les
-   * plus grosses d'abord. Le quota d'une TV est souvent plein : l'ancien enregistrement est
-   * effacé avant d'écrire le nouveau (sinon l'écriture échoue faute de place) ; si elle échoue
-   * quand même, la source est simplement rechargée au lancement suivant.
+   * Cache d'une version précédente (non compressé) ou trop gros pour le budget : toute la base
+   * est effacée (seul moyen de rendre la place sur TV), puis les sources relues sont réécrites
+   * compressées, catalogues et listes principales d'abord, sans dépasser le budget.
    */
   const rewrite: [string, CachedSource, number][] = [];
   let rewriting = false;
-  async function rewriteOld() {
+  async function rebuild() {
     if (rewriting) return;
     rewriting = true;
-    await new Promise((r) => setTimeout(r, 20_000));
-    rewrite.sort((a, b) => b[2] - a[2]);
+    await resetCache();
+    stored.clear();
+    rewrite.sort((a, b) => a[2] - b[2]);
     for (let e = rewrite.shift(); e; e = rewrite.shift()) {
       const [id, c] = e;
-      await deleteCache([id]);
-      await putCache(codec, id, c);
-      await new Promise((r) => setTimeout(r, 50));
+      await store(id, c);
+      await new Promise((r) => setTimeout(r, 20));
     }
     rewriting = false;
   }
@@ -474,15 +501,16 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
       const epgUrls = [...pl.epgUrls, ...source.epgUrls];
       const counts = vodCounts(pl.vod);
       if (opts?.signature)
-        void putCache(codec, sid, { signature: opts.signature, fetchedAt: Date.now(), hash: pl.hash, channels: pl.channels, epgUrls, sharedKeys: sharedKeys(pl.shared ?? []), vodJson: vodForCache(pl.vod), vodCounts: counts });
+        void store(sid, { signature: opts.signature, fetchedAt: Date.now(), hash: pl.hash, channels: pl.channels, epgUrls, sharedKeys: sharedKeys(pl.shared ?? []), vodJson: vodForCache(pl.vod), vodCounts: counts });
       // L'analyse des risques sert à l'ajout d'une source (aperçu), pas à chaque chargement.
       // Les contenus restent dans le cœur : l'interface n'en demande que des pages.
       return { channels: pl.channels, vodCounts: counts, epgUrls, fetchedAt: now(), shared: pl.shared, hash: pl.hash };
     },
     async cacheLoad(reqs, configured, onSource) {
       const wanted = new Map(reqs.map((r) => [r.id, r.signature]));
-      const { sources, unknown } = await readCache(codec, wanted, new Set(configured));
-      void deleteCache(unknown);
+      const { sources, unknown, bytes, old } = await readCache(codec, wanted, new Set(configured));
+      const reset = old > 0 || bytes > budget;
+      if (!reset) void deleteCache(unknown);
       // Listes iptv-org d'abord : les clés des chaînes partagées se résolvent sur leurs chaînes.
       const ordered = [...reqs.filter((r) => r.iptvOrg), ...reqs.filter((r) => !r.iptvOrg)];
       const byKey = new Map<string, string>();
@@ -500,14 +528,15 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
         loaded.set(r.id, c.channels);
         if (r.iptvOrg) claim(r.id, c.channels);
         if (c.vodJson) pendingVod.set(r.id, c.vodJson);
-        if (c.old) rewrite.push([r.id, c, c.channels.length + (c.vodJson?.length ?? 0) / 200]);
+        if (reset) rewrite.push([r.id, c, r.kind === "archive" || r.kind === "radioBrowser" || r.kind === "podcasts" || r.kind === "librivox" ? 0 : r.iptvOrg ? 1 : 2]);
+        else stored.set(r.id, c.size ?? 0);
         // Catalogue Internet Archive rangé par une version qui le plafonnait à 800 fiches sur TV :
         // actualisé tout de suite pour montrer tous les films.
         const capped = c.old && r.kind === "archive" && env.worker && !HAS_WASM;
         const out: CachedLoad = { id: r.id, channels: c.channels, shared, epgUrls: c.epgUrls, vodCounts: c.vodCounts ?? {}, fetchedAt: capped ? 0 : c.fetchedAt, hash: capped ? undefined : c.hash };
         onSource(out);
       }
-      if (rewrite.length) void rewriteOld();
+      if (reset) void rebuild();
     },
     async epgRestore(urls) {
       const g = await readGuide().catch(() => null);
@@ -532,6 +561,7 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
     },
     async clearCache() {
       await clearCache();
+      stored.clear();
       restored = null;
     },
     async previewSource(source) {
@@ -623,7 +653,7 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
           let data = w.epgExport(from, to, true);
           if (data.byteLength > GUIDE_MAX_BYTES) data = w.epgExport(from, to, false);
           const entry: GuideEntry = { urls: list, prints, at: Date.now(), from, to, programmes, data };
-          if (data.byteLength <= 2 * GUIDE_MAX_BYTES && (await putGuide(entry))) restored = entry;
+          if (data.byteLength <= 2 * GUIDE_MAX_BYTES && storedTotal() + data.byteLength <= budget && (await putGuide(entry))) restored = entry;
           else void deleteGuide();
         } catch {
           void deleteGuide();

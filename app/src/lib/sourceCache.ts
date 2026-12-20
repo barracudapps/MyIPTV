@@ -46,6 +46,8 @@ export interface CachedSource {
   vodCounts?: Record<string, number>;
   /** Enregistré dans un format précédent : à réécrire compressé. */
   old?: boolean;
+  /** Octets occupés. */
+  size?: number;
 }
 
 interface MetaEntry {
@@ -155,8 +157,15 @@ function getAll(store: string): Promise<{ keys: IDBValidKey[]; values: unknown[]
  * TV. Seules les sources de `wanted` (identifiant -> signature attendue) sont décodées ; les
  * enregistrements des sources qui ne sont plus configurées sont renvoyés dans `unknown`.
  */
-export async function readCache(codec: Codec, wanted: Map<string, string>, configured: Set<string>): Promise<{ sources: Map<string, CachedSource>; unknown: string[] }> {
+export async function readCache(codec: Codec, wanted: Map<string, string>, configured: Set<string>): Promise<{ sources: Map<string, CachedSource>; unknown: string[]; bytes: number; old: number }> {
   const raw = await getAll(STORE);
+  let bytes = 0;
+  let oldRows = 0;
+  raw.values.forEach((v) => {
+    const r = v as Row;
+    if (r?.d) bytes += r.d.byteLength + (r.v?.byteLength ?? 0);
+    if (r?.f === PLAIN_FORMAT) oldRows++;
+  });
   const dates = new Map<string, MetaEntry>();
   raw.keys.forEach((k, j) => String(k).startsWith(AT) && dates.set(String(k).slice(AT.length), raw.values[j] as MetaEntry));
   const out = new Map<string, CachedSource>();
@@ -186,12 +195,32 @@ export async function readCache(codec: Codec, wanted: Map<string, string>, confi
         vodJson: row.v ? decoder.decode(codec.gunzip(row.v)) : p.v ? JSON.stringify(p.v) : undefined,
         vodCounts: p.vc,
         old,
+        size: row.d.byteLength + (row.v?.byteLength ?? 0),
       });
     } catch {
       /* enregistrement illisible : la source sera rechargée */
     }
   });
-  return { sources: out, unknown };
+  return { sources: out, unknown, bytes, old: oldRows };
+}
+
+/**
+ * Efface toute la base et la recrée vide. Sur TV, le stockage plein ne se libère pas en effaçant
+ * des enregistrements (la place n'est rendue qu'au compactage) : seule la suppression de la base
+ * rend aussitôt la place, et des écritures refusées en boucle faisaient tomber l'application.
+ */
+export async function resetCache(): Promise<void> {
+  const d = await db?.catch(() => null);
+  d?.close();
+  db = null;
+  await new Promise<void>((resolve) => {
+    try {
+      const req = indexedDB.deleteDatabase(DB);
+      req.onsuccess = req.onerror = req.onblocked = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
 }
 
 function write(store: string, fn: (s: IDBObjectStore) => void): Promise<void> {
@@ -283,6 +312,5 @@ export async function cacheUsage(): Promise<{ sources: number; guide: number }> 
 
 /** Vide tout le cache (données retéléchargeables seulement : la configuration est ailleurs). */
 export async function clearCache(): Promise<void> {
-  await write(STORE, (s) => s.clear()).catch(() => undefined);
-  await write(GUIDE, (s) => s.clear()).catch(() => undefined);
+  await resetCache();
 }
