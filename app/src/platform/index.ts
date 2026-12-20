@@ -132,9 +132,14 @@ export interface Backend {
    * Version web : reprend du cache les sources dont la signature n'a pas changé (`onSource` reçoit
    * chacune, listes iptv-org d'abord) et oublie celles qui ne sont plus dans `configured`.
    */
-  cacheLoad?(sources: { id: string; signature: string; iptvOrg: boolean; kind: Source["kind"] }[], configured: string[], onSource: (r: CachedLoad) => void): Promise<void>;
+  cacheLoad?(sources: { id: string; signature: string; iptvOrg: boolean; kind: Source["kind"]; source?: Source }[], configured: string[], onSource: (r: CachedLoad) => void): Promise<void>;
   /** Version web : guide gardé du lancement précédent pour ces adresses, aussitôt disponible. */
   epgRestore?(urls: string[]): Promise<EpgStats | null>;
+  /**
+   * Version web : catalogue Xtream lu catégorie par catégorie en arrière-plan ; `cb` reçoit les
+   * nombres de contenus de la source au fil de la lecture (`done` à la fin).
+   */
+  onCatalog?(cb: (sourceId: string, counts: Record<string, number>, done: boolean) => void): void;
   /** Diagnostic du cœur de la version web (mémoire, sources gardées). */
   diag?(): Promise<{ memory: number; sources: number; catalogues: number; owners: number }>;
   /** Place occupée par le cache (données retéléchargeables). */

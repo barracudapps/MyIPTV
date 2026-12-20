@@ -375,6 +375,13 @@ pub fn set_vod_json(source_id: &str, json_text: &str) -> Result<(), JsValue> {
     Ok(())
 }
 
+/// Libellé d'une catégorie sans son préfixe de langue (« FR| Action » -> `["fr", "Action"]`).
+#[wasm_bindgen(js_name = categoryLabel)]
+pub fn category_label(name: &str) -> Vec<String> {
+    let (lang, label) = crate::lang::split_prefix(name);
+    vec![label, lang.unwrap_or("").to_string()]
+}
+
 #[wasm_bindgen(js_name = vodQuery)]
 pub fn vod_query(query: JsValue) -> Result<JsValue, JsValue> {
     let q: VodQuery = from_js(query)?;

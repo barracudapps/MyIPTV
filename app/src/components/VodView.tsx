@@ -1,7 +1,8 @@
 import { previewHandlers } from "../lib/preview";
 import { unlockAdult } from "../lib/hooks";
 import { LazyImg } from "./LazyImg";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { getBackend } from "../platform";
 import { useLibrary } from "../store/library";
 import { usePlayer } from "../store/player";
@@ -27,7 +28,7 @@ export function openItem(item: VodItem) {
   else useUi.setState({ detailId: item.id });
 }
 
-export function VodCard({ item, progress }: { item: VodItem; progress?: number }) {
+export const VodCard = memo(function VodCard({ item, progress }: { item: VodItem; progress?: number }) {
   const meta = sectionOf(item.kind);
   const profile = useActiveProfile();
   const fav = profile?.vodFavorites.includes(item.id);
@@ -63,6 +64,66 @@ export function VodCard({ item, progress }: { item: VodItem; progress?: number }
         {stars ? ` · ${"★".repeat(stars)}` : ""}
       </span>
     </button>
+  );
+});
+
+/** Largeur minimale d'une vignette par forme (comme les colonnes CSS de `.vod-grid`). */
+const CARD_MIN: Record<string, number> = { portrait: 148, square: 132, landscape: 220 };
+const CARD_GAP = 12;
+
+/**
+ * Grille de contenus virtualisée : seules les rangées visibles (et quelques-unes autour) sont
+ * dans la page. Un catalogue Xtream compte jusqu'à 200 000 films : en défilant loin, la grille
+ * entière aurait des milliers de vignettes, que la TV ne suit plus.
+ */
+function VodGrid({ items, shape, progress }: { items: VodItem[]; shape: string; progress: Record<string, number> }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  const [scrollEl, setScrollEl] = useState<HTMLElement | null>(null);
+  const [margin, setMargin] = useState(0);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const page = el.closest<HTMLElement>(".page");
+    setScrollEl(page);
+    const update = () => {
+      setWidth(el.clientWidth);
+      if (page) setMargin(el.getBoundingClientRect().top - page.getBoundingClientRect().top + page.scrollTop);
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const min = CARD_MIN[shape] ?? 148;
+  const cols = Math.max(2, Math.floor((width + CARD_GAP) / (min + CARD_GAP)));
+  const cardW = width ? (width - (cols - 1) * CARD_GAP) / cols : min;
+  const rows = Math.ceil(items.length / cols);
+  const v = useVirtualizer({
+    count: rows,
+    getScrollElement: () => scrollEl,
+    estimateSize: () => Math.round(cardW * (shape === "portrait" ? 1.5 : shape === "landscape" ? 0.5625 : 1)) + 60,
+    overscan: 3,
+    scrollMargin: margin,
+  });
+  useEffect(() => v.measure(), [cols, cardW, v]);
+  return (
+    <div ref={ref} className={`vod-grid-v shape-${shape}`} style={{ height: v.getTotalSize(), position: "relative", marginTop: 8 }}>
+      {v.getVirtualItems().map((row) => (
+        <div
+          key={row.key}
+          data-index={row.index}
+          ref={v.measureElement}
+          style={{ position: "absolute", top: 0, left: 0, right: 0, transform: `translateY(${row.start - margin}px)`, display: "flex", paddingBottom: 16 }}
+        >
+          {items.slice(row.index * cols, row.index * cols + cols).map((i, k) => (
+            <div key={i.id} style={{ width: cardW, flex: "none", marginRight: k < cols - 1 ? CARD_GAP : 0 }}>
+              <VodCard item={i} progress={progress[i.id]} />
+            </div>
+          ))}
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -133,7 +194,7 @@ export function VodRow({
 /** Contenus d'une liste d'identifiants, dans l'ordre (favoris, historique). */
 export function useItemsByIds(ids: string[], kind?: VodKind) {
   const [items, setItems] = useState<VodItem[]>([]);
-  const version = useLibrary((s) => s.libraryVersion);
+  const version = useLibrary((s) => s.libraryVersion) + useLibrary((s) => s.catalogVersion);
   // Historique et « Ma liste » : contenus adultes seulement après saisie du code parental.
   const adultUnlocked = useUi((s) => s.adultUnlocked);
   const key = ids.join(",");
@@ -179,6 +240,7 @@ export function VodView({ kind }: { kind: VodKind }) {
   const [adultMode, setAdultMode] = useState(false);
   const adultOnly = adultMode && adultPossible && adultUnlocked;
   const version = useLibrary((s) => s.libraryVersion);
+  const catalogVersion = useLibrary((s) => s.catalogVersion);
   const loading = useLibrary((s) => s.loading);
   const filter = useUi((s) => s.vodFilter);
 
@@ -217,7 +279,7 @@ export function VodView({ kind }: { kind: VodKind }) {
       .then((b) => b.vodFacets(kind, profile.languages, includeAdult))
       .then(setFacets)
       .catch(() => setFacets(null));
-  }, [kind, profile.languages, includeAdult, version]);
+  }, [kind, profile.languages, includeAdult, version, catalogVersion]);
 
   const query = useCallback(
     (offset: number) =>
@@ -245,6 +307,23 @@ export function VodView({ kind }: { kind: VodKind }) {
     };
   }, [query, text, version]);
 
+  // Catalogue Xtream lu en arrière-plan : le total grandit ; la liste déjà affichée (et le
+  // défilement) reste en place, sauf si elle tient encore sur une page.
+  const shown = useRef(0);
+  shown.current = items.length;
+  useEffect(() => {
+    if (!catalogVersion) return;
+    let cancelled = false;
+    query(0).then((p) => {
+      if (cancelled) return;
+      setTotal(p.total);
+      if (shown.current < PAGE) setItems(p.items);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [catalogVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Pagination infinie.
   useEffect(() => {
     const el = sentinel.current;
@@ -253,7 +332,13 @@ export function VodView({ kind }: { kind: VodKind }) {
       if (entries[0].isIntersecting && !busy && items.length < total) {
         setBusy(true);
         query(items.length)
-          .then((p) => setItems((cur) => [...cur, ...p.items]))
+          .then((p) =>
+            setItems((cur) => {
+              // Le catalogue a pu grandir entre deux pages : pas de doublon.
+              const seen = new Set(cur.map((i) => i.id));
+              return [...cur, ...p.items.filter((i) => !seen.has(i.id))];
+            }),
+          )
           .finally(() => setBusy(false));
       }
     });
@@ -402,11 +487,7 @@ export function VodView({ kind }: { kind: VodKind }) {
       ) : (
         <>
           {filtered && <p className="dim">{t("{n} résultat(s)", { n: total.toLocaleString(locale()) })}</p>}
-          <div className={`vod-grid shape-${meta.shape}`}>
-            {items.map((i) => (
-              <VodCard key={i.id} item={i} progress={progress[i.id]} />
-            ))}
-          </div>
+          <VodGrid items={items} shape={meta.shape} progress={progress} />
         </>
       )}
       <div ref={sentinel} className="sentinel">

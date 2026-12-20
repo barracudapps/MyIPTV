@@ -28,6 +28,8 @@ interface LibraryState {
   vodCounts: Record<string, number>;
   /** Incrémenté à chaque rechargement : invalide les vues de la bibliothèque. */
   libraryVersion: number;
+  /** Incrémenté quand un catalogue Xtream lu en arrière-plan grandit (total des films). */
+  catalogVersion: number;
   /** Chaînes par source, y compris celles fournies par une autre liste (sous-listes iptv-org). */
   sourceCounts: Record<string, number>;
 
@@ -114,6 +116,8 @@ const PARTIAL_PUBLISH_MS = 1000;
 let lastEpgKey = "";
 /** Cache des résultats déjà relu (une fois par lancement). */
 let cacheRead = false;
+/** Suivi des catalogues Xtream lus en arrière-plan, branché une fois. */
+let catalogHooked = false;
 
 /** Ce qui change le contenu d'une source (pas son nom ni son état d'affichage). */
 function sourceSignature(s: Source): string {
@@ -230,6 +234,7 @@ export const useLibrary = create<LibraryState>()((set, get) => ({
   epgVersion: 0,
   vodCounts: {},
   libraryVersion: 0,
+  catalogVersion: 0,
   sourceCounts: {},
 
   async loadAll(force = false) {
@@ -244,6 +249,19 @@ export const useLibrary = create<LibraryState>()((set, get) => ({
 
     const backend = await getBackend();
     if (!current()) return;
+    if (backend.onCatalog && !catalogHooked) {
+      catalogHooked = true;
+      // Catalogue Xtream qui grandit : seuls les nombres changent, la liste des chaînes n'est pas refaite.
+      backend.onCatalog((id, counts) => {
+        const e = loaded.get(id);
+        if (!e) return;
+        e.vodCounts = counts;
+        const vodCounts: Record<string, number> = {};
+        const on = new Set(useSettings.getState().sources.filter((x) => x.enabled).map((x) => x.id));
+        for (const [sid, r] of loaded) if (on.has(sid)) for (const [k, n] of Object.entries(r.vodCounts)) vodCounts[k] = (vodCounts[k] ?? 0) + n;
+        set((st) => ({ vodCounts, catalogVersion: st.catalogVersion + 1 }));
+      });
+    }
     // Version web et TV : affichage immédiat depuis le cache des résultats analysés (relu par le
     // cœur, hors du fil de l'interface) ; les sources sont actualisées ensuite, en arrière-plan.
     if (web && !cacheRead && backend.cacheLoad) {
@@ -251,7 +269,7 @@ export const useLibrary = create<LibraryState>()((set, get) => ({
       const got: CachedLoad[] = [];
       await backend
         .cacheLoad(
-          sources.filter((s) => !loaded.has(s.id)).map((s) => ({ id: s.id, signature: sourceSignature(s), iptvOrg: iptvOrg(s), kind: s.kind })),
+          sources.filter((s) => !loaded.has(s.id)).map((s) => ({ id: s.id, signature: sourceSignature(s), iptvOrg: iptvOrg(s), kind: s.kind, source: s.kind === "xtream" ? s : undefined })),
           all_sources.map((s) => s.id),
           (c) => got.push(c),
         )

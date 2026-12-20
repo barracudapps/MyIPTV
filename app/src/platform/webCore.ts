@@ -4,6 +4,7 @@ import { whenIdle, yieldToMain } from "../lib/sched";
 import { t } from "../lib/t";
 import { channelKey, clearCache, deleteCache, deleteGuide, putCache, putGuide, readCache, readGuide, resetCache, touchCache, cacheUsage, vodForCache, type CachedSource, type Codec, type GuideEntry, type SourceToCache } from "../lib/sourceCache";
 import type { Backend, CachedLoad, LoadOptions, SourcePartial } from ".";
+import { VodCatalog } from "./vodMerge";
 import type { EpgStats, Handoff } from "../types";
 import type { Channel, Credit, PlayInfo, RiskReport, StreamKind, VodDetail, VodFacets, VodItem, VodKind, VodPage, VodQuery } from "../types";
 
@@ -78,6 +79,7 @@ export type Wasm = {
   epgCommit(): void;
   programmesJson(channels: string, from: number, to: number): Record<string, never>;
   setVodJson(sourceId: string, json: string): void;
+  categoryLabel(name: string): string[];
 };
 
 /** Où tourne le cœur. */
@@ -86,6 +88,8 @@ export interface CoreEnv {
   tv: boolean;
   /** Dans un Web Worker : rien à céder à l'interface, seulement aux autres requêtes. */
   worker: boolean;
+  /** Événement vers l'interface (catalogue Xtream qui grandit). */
+  emit?: (sourceId: string, counts: Record<string, number>, done: boolean) => void;
 }
 
 const SHARE_PORT = 47820;
@@ -149,6 +153,71 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
   /** Pause entre deux tranches : les autres requêtes passent ; sur le fil de l'interface, les touches. */
   const pause = (): Promise<void> => (env.worker || !env.tv ? yieldToMain() : whenIdle(1500));
   const codec: Codec = { gzip: (b) => w.gzip(b), gunzip: (b) => w.gunzip(b) };
+  /** Contenus du cœur et catalogues Xtream compacts, fusionnés page par page. */
+  const catalog = new VodCatalog({
+    query: (q) => w.vodQuery(q),
+    facets: (kind, prefs, adult) => w.vodFacets(kind, prefs, adult),
+    label: (name) => {
+      const [label, language] = w.categoryLabel(name);
+      return { label, language: language || undefined };
+    },
+  });
+  const catalogListeners: ((sourceId: string, counts: Record<string, number>, done: boolean) => void)[] = [];
+  const emitCatalog = (sid: string, done: boolean) => {
+    const counts = catalog.counts(sid);
+    env.emit?.(sid, counts, done);
+    catalogListeners.forEach((f) => f(sid, counts, done));
+  };
+  /** Lecture des catalogues Xtream en cours, par source : une nouvelle lecture arrête la précédente. */
+  const ingesting = new Map<string, number>();
+
+  /**
+   * Films et séries d'un compte Xtream, catégorie par catégorie, en arrière-plan : chaque
+   * catégorie est analysée par le cœur puis rangée en colonnes compactes. Le total grandit au fil
+   * de la lecture ; l'interface en est prévenue au plus toutes les 3 s.
+   */
+  async function ingestXtream(source: Extract<Parameters<Backend["loadSource"]>[0], { kind: "xtream" }>) {
+    const sid = source.id;
+    const gen = (ingesting.get(sid) ?? 0) + 1;
+    ingesting.set(sid, gen);
+    const alive = () => ingesting.get(sid) === gen;
+    const { server, username, password } = source;
+    const output = source.output ?? "m3u8";
+    const api = (action: string) => fetchText(w.xtreamApiUrl(server, username, password, action));
+    let told = Date.now();
+    for (const [kind, catAction, listAction] of [
+      ["movie", "get_vod_categories", "get_vod_streams"],
+      ["series", "get_series_categories", "get_series"],
+    ] as const) {
+      const catsText = await api(catAction).catch(() => "[]");
+      let cats: { category_id?: string | number; category_name?: string }[] = [];
+      try {
+        const parsed = JSON.parse(catsText);
+        if (Array.isArray(parsed)) cats = parsed;
+      } catch {
+        /* liste des catégories illisible : lecture d'un seul tenant */
+      }
+      const shelf = catalog.shelf(sid, kind);
+      const read = async (action: string): Promise<number> => {
+        const text = await api(action).catch(() => null);
+        if (!text || !alive()) return 0;
+        const items = kind === "movie" ? w.xtreamVodItems(server, username, password, output, sid, catsText, text, "[]", "[]") : w.xtreamVodItems(server, username, password, output, sid, "[]", "[]", catsText, text);
+        shelf.add(items);
+        return new Set(items.map((i) => i.category)).size;
+      };
+      if (!cats.length) await read(listAction);
+      for (const c of cats) {
+        if (!alive()) return;
+        const distinct = await read(`${listAction}&category_id=${encodeURIComponent(String(c.category_id ?? ""))}`);
+        // Serveur qui ignore la catégorie demandée : la liste entière est déjà lue.
+        if (distinct > 1) break;
+        if (Date.now() - told > 3000) (emitCatalog(sid, false), (told = Date.now()));
+        await yieldToMain();
+      }
+    }
+    if (alive()) emitCatalog(sid, true);
+  }
+
   /** Octets rangés par source (tenue du budget sur TV). */
   const stored = new Map<string, number>();
   const storedTotal = () => {
@@ -185,6 +254,7 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
       try {
         w.setVodJson(id, json);
         withVod.add(id);
+        catalog.touchCore();
       } catch {
         /* catalogue illisible : rechargé à la prochaine actualisation */
       }
@@ -304,7 +374,7 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
   }
 
   /** Mêmes sources que l'application native, avec les analyseurs du cœur en WebAssembly. */
-  async function fetchSource(source: Parameters<Backend["loadSource"]>[0], onPartial?: Parameters<Backend["loadSource"]>[2], opts?: LoadOptions): Promise<Loaded & { shared?: string[]; hash?: string; unchanged?: boolean }> {
+  async function fetchSource(source: Parameters<Backend["loadSource"]>[0], onPartial?: Parameters<Backend["loadSource"]>[2], opts?: LoadOptions): Promise<Loaded & { shared?: string[]; hash?: string; unchanged?: boolean; xtream?: boolean }> {
     const sid = source.id;
     switch (source.kind) {
       case "m3uUrl": {
@@ -343,17 +413,14 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
       case "xtream": {
         const { server, username, password } = source;
         const api = (action: string) => fetchText(w.xtreamApiUrl(server, username, password, action)).catch(() => "[]");
-        // Directs d'abord : affichés pendant que les catalogues de films et séries arrivent.
-        const vodTexts = Promise.all(["get_vod_categories", "get_vod_streams", "get_series_categories", "get_series"].map(api));
         const [cats, streams] = await Promise.all(["get_live_categories", "get_live_streams"].map(api));
-        if (onPartial && streams !== "[]") onPartial({ channels: w.xtreamChannels(server, username, password, source.output ?? "m3u8", sid, cats, streams), done: 0, total: 0 });
-        const [vcats, vstreams, scats, series] = await vodTexts;
-        if (streams === "[]" && vstreams === "[]" && series === "[]") throw new Error(t("Serveur Xtream injoignable ou identifiants refusés."));
-        return {
-          channels: w.xtreamChannels(server, username, password, source.output ?? "m3u8", sid, cats, streams),
-          epgUrls: [w.xtreamXmltvUrl(server, username, password)],
-          vod: w.xtreamVodItems(server, username, password, source.output ?? "m3u8", sid, vcats, vstreams, scats, series),
-        };
+        // Films et séries lus ensuite par catégorie, en colonnes compactes (ingestXtream) : en
+        // une fois, des centaines de milliers de fiches ne tenaient pas en mémoire sur TV.
+        if (streams === "[]") {
+          const probe = await api("get_vod_categories");
+          if (probe === "[]") throw new Error(t("Serveur Xtream injoignable ou identifiants refusés."));
+        }
+        return { channels: w.xtreamChannels(server, username, password, source.output ?? "m3u8", sid, cats, streams), epgUrls: [w.xtreamXmltvUrl(server, username, password)], vod: [], xtream: true };
       }
       case "archive":
         return { channels: [], epgUrls: [], vod: w.archiveItems(await fetchJson(w.archiveSearchUrl(source.collection, source.mediatype, Math.min(source.rows ?? 400, MAX_ARCHIVE_ROWS))), source.content, sid, true) };
@@ -494,12 +561,13 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
       loaded.set(sid, pl.channels);
       // Reconstruire l'index des films coûte cher : rien à faire pour une liste sans contenus.
       pendingVod.delete(sid);
-      if (pl.vod.length || withVod.has(sid)) w.setVod(sid, pl.vod);
+      if (pl.vod.length || withVod.has(sid)) (w.setVod(sid, pl.vod), catalog.touchCore());
       if (pl.vod.length) withVod.add(sid);
       else withVod.delete(sid);
       if (iptv) (release(sid), claim(sid, pl.channels));
       const epgUrls = [...pl.epgUrls, ...source.epgUrls];
-      const counts = vodCounts(pl.vod);
+      if (pl.xtream && source.kind === "xtream") void ingestXtream(source);
+      const counts = pl.xtream ? catalog.counts(sid) : vodCounts(pl.vod);
       if (opts?.signature)
         void store(sid, { signature: opts.signature, fetchedAt: Date.now(), hash: pl.hash, channels: pl.channels, epgUrls, sharedKeys: sharedKeys(pl.shared ?? []), vodJson: vodForCache(pl.vod), vodCounts: counts });
       // L'analyse des risques sert à l'ajout d'une source (aperçu), pas à chaque chargement.
@@ -527,7 +595,9 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
         if (shared.length < c.sharedKeys.length) continue;
         loaded.set(r.id, c.channels);
         if (r.iptvOrg) claim(r.id, c.channels);
-        if (c.vodJson) pendingVod.set(r.id, c.vodJson);
+        // Compte Xtream : catalogue relu catégorie par catégorie (colonnes compactes), pas depuis le cache.
+        if (r.kind === "xtream" && r.source?.kind === "xtream") void ingestXtream(r.source);
+        else if (c.vodJson) pendingVod.set(r.id, c.vodJson);
         if (reset) rewrite.push([r.id, c, r.kind === "archive" || r.kind === "radioBrowser" || r.kind === "podcasts" || r.kind === "librivox" ? 0 : r.iptvOrg ? 1 : 2]);
         else stored.set(r.id, c.size ?? 0);
         // Catalogue Internet Archive rangé par une version qui le plafonnait à 800 fiches sur TV :
@@ -574,7 +644,9 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
       loaded.delete(id);
       pendingVod.delete(id);
       release(id);
-      if (withVod.delete(id)) w.setVod(id, []);
+      if (withVod.delete(id)) (w.setVod(id, []), catalog.touchCore());
+      ingesting.delete(id);
+      catalog.remove(id);
       jellyfinUsers.delete(id);
       if (purge) void deleteCache([id]);
     },
@@ -674,25 +746,34 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
     },
     async vodByTmdb(ids) {
       await flushVod();
-      return w.vodByTmdb(ids);
+      return [...w.vodByTmdb(ids), ...catalog.byTmdb(ids)];
     },
     async vodQuery(q) {
       await flushVod();
-      return w.vodQuery(q);
+      return catalog.query(q);
     },
     async vodFacets(kind, prefs, adult) {
       await flushVod();
-      return w.vodFacets(kind, prefs, adult);
+      return catalog.facets(kind, prefs, adult);
     },
     async vodSearch(text, field, prefs, adult, perKind) {
       await flushVod();
-      return w.vodSearch(text, field, prefs, adult, perKind);
+      const res = w.vodSearch(text, field, prefs, adult, perKind);
+      // Films et séries des comptes Xtream compacts : même recherche, fusionnée.
+      for (const kind of ["movie", "series"] as const) {
+        const page = catalog.query({ kind, text, field, preferLanguages: prefs, includeAdult: adult, limit: perKind });
+        if (page.total) res[kind] = page;
+      }
+      return res;
+    },
+    onCatalog(cb) {
+      catalogListeners.push(cb);
     },
     async vodDetail(id, keys) {
       await flushVod();
       const cached = details.get(id);
       if (cached) return cached;
-      const item = w.vodItem(id);
+      const item = w.vodItem(id) ?? catalog.item(id);
       if (!item) throw new Error(t("Contenu introuvable (source désactivée ?)"));
       // Plusieurs sources pour ce contenu : si la première ne répond pas, la suivante prend le relais.
       let d: VodDetail | null = null;

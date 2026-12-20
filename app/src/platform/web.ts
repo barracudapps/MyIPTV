@@ -81,8 +81,13 @@ function workerBackend(): Promise<Backend> {
       e.preventDefault?.();
       reject(new Error(e.message || "Worker"));
     };
+    const catalogListeners: ((sid: string, counts: Record<string, number>, done: boolean) => void)[] = [];
     worker.onmessage = (ev: MessageEvent<Reply>) => {
       const d = ev.data;
+      if ("ev" in d) {
+        catalogListeners.forEach((f) => f(d.sid, d.counts, d.done));
+        return;
+      }
       if ("ready" in d) {
         clearTimeout(timer);
         resolve(proxy as unknown as Backend);
@@ -113,6 +118,7 @@ function workerBackend(): Promise<Backend> {
         });
     const proxy: Record<string, unknown> = { name: "web", diskTimeshift: false, offThread: true };
     for (const m of METHODS) proxy[m] = call(m);
+    proxy.onCatalog = (cb: (sid: string, counts: Record<string, number>, done: boolean) => void) => catalogListeners.push(cb);
     const wasm = Object.values(wasmUrls)[0];
     worker.postMessage({ init: true, wasmUrl: wasm ? absolute(wasm) : undefined, tv: isTvDevice, lang: uiLanguage() } as Init);
   }) as Promise<Backend>;
