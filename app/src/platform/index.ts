@@ -135,6 +135,8 @@ export interface Backend {
   cacheLoad?(sources: { id: string; signature: string; iptvOrg: boolean; kind: Source["kind"] }[], configured: string[], onSource: (r: CachedLoad) => void): Promise<void>;
   /** Version web : guide gardé du lancement précédent pour ces adresses, aussitôt disponible. */
   epgRestore?(urls: string[]): Promise<EpgStats | null>;
+  /** Diagnostic du cœur de la version web (mémoire, sources gardées). */
+  diag?(): Promise<{ memory: number; sources: number; catalogues: number; owners: number }>;
   /** Place occupée par le cache (données retéléchargeables). */
   cacheUsage?(): Promise<CacheUsage>;
   /** Vide le cache : listes, guides, métadonnées. Configuration, profils et progression restent. */
@@ -216,3 +218,6 @@ export function getBackend(): Promise<Backend> {
       : import("./web").then((m) => m.createWebBackend());
   return backend;
 }
+
+// Diagnostic à distance (débogage d'une TV) : mémoire du cœur et sources gardées.
+if (typeof window !== "undefined") (window as unknown as { __myiptvDiag?: () => Promise<unknown> }).__myiptvDiag = () => getBackend().then((b) => b.diag?.() ?? null);

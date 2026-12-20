@@ -22,6 +22,7 @@ const METHODS = [
   "cacheLoad",
   "epgRestore",
   "cacheUsage",
+  "diag",
   "clearCache",
   "removeSource",
   "loadEpg",

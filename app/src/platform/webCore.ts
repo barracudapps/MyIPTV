@@ -93,6 +93,8 @@ const SHARE_PORT = 47820;
 const wasmModules = import.meta.glob("../wasm/iptv_core.js");
 // Repli JavaScript pur (wasm2js) pour les navigateurs sans WebAssembly (TV Samsung 2018, Tizen 4 = Chromium 56).
 const jsModules = import.meta.glob("../wasm-js/iptv_core.js");
+/** Mémoire du cœur en JavaScript (diagnostic : elle ne rétrécit jamais). */
+const jsMemory = import.meta.glob("../wasm-js/iptv_core_bg.wasm.js");
 
 /** `wasmUrl` : adresse du module WebAssembly (dans un Worker, `import.meta.url` ne la donne pas). */
 export async function loadWasm(wasmUrl?: string): Promise<Wasm> {
@@ -518,6 +520,11 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
       }
       restored = g;
       return { channels: 0, programmes: g.programmes, errors: [] };
+    },
+    async diag() {
+      const m = jsMemory["../wasm-js/iptv_core_bg.wasm.js"];
+      const mem = !HAS_WASM && m ? ((await m()) as { memory?: { buffer: ArrayBuffer } }).memory?.buffer.byteLength : undefined;
+      return { memory: mem ?? 0, sources: loaded.size, catalogues: withVod.size + pendingVod.size, owners: owners.size };
     },
     async cacheUsage() {
       const u = await cacheUsage();
