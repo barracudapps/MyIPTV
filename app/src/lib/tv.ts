@@ -21,6 +21,78 @@ export function markFocusVisibleSupport() {
 
 const ARROWS: Record<number, string> = { 37: "ArrowLeft", 38: "ArrowUp", 39: "ArrowRight", 40: "ArrowDown" };
 
+type Field = HTMLInputElement | HTMLTextAreaElement;
+const TEXT_TYPES = new Set(["", "text", "search", "password", "email", "number", "tel", "url"]);
+function isField(el: EventTarget | null): el is Field {
+  const e = el as HTMLElement | null;
+  if (!e || !e.tagName) return false;
+  if (e.tagName === "TEXTAREA") return true;
+  return e.tagName === "INPUT" && TEXT_TYPES.has(((e as HTMLInputElement).getAttribute("type") ?? "").toLowerCase());
+}
+const isBack = (e: KeyboardEvent) => e.keyCode === 10009 || e.keyCode === 461 || e.key === "Escape" || e.key === "GoBack" || e.key === "BrowserBack" || e.key === "XF86Back";
+
+/**
+ * Champs de saisie à la télécommande : sur TV, le clavier virtuel s'ouvre dès qu'un champ reçoit
+ * le focus et capture alors les flèches (parcourir un écran qui commence par un champ de
+ * recherche obligeait à fermer le clavier à chaque passage). Un champ atteint aux flèches reste
+ * en lecture seule : OK l'ouvre à la saisie (clavier), Retour, « Terminé », « Annuler » ou les
+ * flèches haut et bas en sortent. Les champs déjà en lecture seule ne sont pas touchés.
+ */
+export function installTvFields(moveDown: () => void) {
+  let editing: Field | null = null;
+  const lock = (f: Field) => {
+    f.readOnly = true;
+    f.setAttribute("data-tv-lock", "");
+  };
+  document.addEventListener(
+    "focusin",
+    (e) => {
+      const f = e.target;
+      if (isField(f) && f !== editing && !f.readOnly) lock(f);
+    },
+    true,
+  );
+  document.addEventListener(
+    "focusout",
+    (e) => {
+      if (e.target === editing && editing) (lock(editing), (editing = null));
+    },
+    true,
+  );
+  window.addEventListener(
+    "keydown",
+    (e) => {
+      const f = e.target;
+      if (!isField(f) || !f.hasAttribute("data-tv-lock")) return;
+      if (f !== editing) {
+        if (e.key !== "Enter") return;
+        // OK : saisie. Le clavier s'ouvre au focus d'un champ modifiable.
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        f.blur();
+        f.readOnly = false;
+        editing = f;
+        f.focus();
+        return;
+      }
+      const done = e.keyCode === 65376 || e.keyCode === 65385;
+      if (done || isBack(e) || e.key === "ArrowUp" || e.key === "ArrowDown") {
+        // Fin de la saisie : le champ redevient une étape de la navigation.
+        lock(f);
+        editing = null;
+        f.blur();
+        f.focus();
+        if (done || isBack(e)) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          if (e.keyCode === 65376) moveDown();
+        }
+      }
+    },
+    true,
+  );
+}
+
 export function installTvRemote() {
   markFocusVisibleSupport();
   const tizen = (window as unknown as { tizen?: TizenInput }).tizen;

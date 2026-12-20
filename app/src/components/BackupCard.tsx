@@ -1,3 +1,4 @@
+import { isTvDevice } from "../lib/compat";
 import { useRef, useState } from "react";
 import { canEncrypt, exportBackup, isSealed, readBackup } from "../lib/backup";
 import type { SharePayload } from "../lib/share";
@@ -84,7 +85,7 @@ export function BackupCard() {
         <form className="row" onSubmit={(e) => (e.preventDefault(), void open(pending, unlock))}>
           <label className="field">
             {t("Mot de passe de la sauvegarde")}
-            <input type="password" autoFocus value={unlock} onChange={(e) => setUnlock(e.target.value)} autoComplete="current-password" />
+            <input type="password" autoFocus={!isTvDevice} value={unlock} onChange={(e) => setUnlock(e.target.value)} autoComplete="current-password" />
           </label>
           <button className="btn btn-primary" disabled={!unlock}>{t("Ouvrir")}</button>
           <button type="button" className="btn" onClick={() => (setPending(null), setError(null))}>{t("Annuler")}</button>

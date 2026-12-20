@@ -3,6 +3,8 @@
  * focus vers l'élément le plus proche dans la direction demandée.
  */
 
+import { isTvDevice as isTv } from "./compat";
+
 type Dir = "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight";
 
 const FOCUSABLE = 'button:not([disabled]), a[href], input:not([disabled]):not([tabindex="-1"]), select, textarea, [tabindex="0"]';
@@ -127,7 +129,10 @@ export function focusScreen(key: string, container: ParentNode | null) {
   const active = document.activeElement as HTMLElement | null;
   if (active && active !== document.body && (container as Node).contains(active)) return;
   const mark = memory.get(key);
-  const el = (mark && find(mark, container)) || container.querySelector<HTMLElement>("[data-autofocus]") || candidates(container)[0];
+  const all = mark ? [] : candidates(container);
+  // TV : pas d'arrivée sur un champ de saisie (il ouvrirait le clavier) quand autre chose existe.
+  const first = (isTv && all.find((x) => x.tagName !== "INPUT" && x.tagName !== "TEXTAREA")) || all[0];
+  const el = (mark && find(mark, container)) || container.querySelector<HTMLElement>("[data-autofocus]") || first || candidates(container)[0];
   if (el) focusEl(el);
 }
 
@@ -148,7 +153,8 @@ export function installSpatialNavigation(onBack: () => boolean, key?: () => stri
   };
   const handler = (e: KeyboardEvent) => {
     const t = e.target as HTMLElement;
-    const typing = t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT";
+    // Champ en lecture seule (TV : champ pas encore ouvert à la saisie) : simple étape de navigation.
+    const typing = (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT") && !(t as HTMLInputElement).readOnly;
     // Clavier virtuel Samsung : « Terminé » (65376) / « Annuler » (65385) ferment le clavier ;
     // le focus passe à l'élément suivant pour ne pas rester piégé dans le champ.
     if (typing && (e.keyCode === 65376 || e.keyCode === 65385)) {

@@ -378,7 +378,7 @@ function ChannelPicker({ title, exclude, onPick, onClose }: { title: string; exc
     <Modal title={title} onClose={onClose}>
       <div className="search-field">
         <Icon name="search" size={18} />
-        <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("Rechercher une chaîne")} />
+        <input autoFocus={!isTvDevice} value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("Rechercher une chaîne")} />
       </div>
       <ul className="hit-list compact">
         {results.map((c) => (

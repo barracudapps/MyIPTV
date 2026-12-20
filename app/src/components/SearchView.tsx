@@ -1,3 +1,4 @@
+import { isTvDevice } from "../lib/compat";
 import { displayName } from "../lib/variants";
 import { useEffect, useMemo, useState } from "react";
 import { getBackend } from "../platform";
@@ -105,7 +106,7 @@ export function SearchView() {
       <div className="search-bar">
         <div className="search-field big">
           <Icon name="search" />
-          <input autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("Chaîne, film, acteur, émission, podcast…")} aria-label={t("Rechercher")} />
+          <input autoFocus={!isTvDevice} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("Chaîne, film, acteur, émission, podcast…")} aria-label={t("Rechercher")} />
           {searching && <div className="spinner small" />}
         </div>
         <div className="chips center-chips" role="radiogroup" aria-label={t("Critère de recherche")}>

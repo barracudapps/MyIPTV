@@ -26,7 +26,7 @@ export function ProfilePicker() {
             useSettings.getState().setActiveProfile(p.id);
           }}
         >
-          <input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder={t("Votre prénom")} aria-label={t("Votre prénom")} />
+          <input autoFocus={!isTvDevice} value={name} onChange={(e) => setName(e.target.value)} placeholder={t("Votre prénom")} aria-label={t("Votre prénom")} />
           <button className="btn btn-primary" type="submit" disabled={!name.trim()}>
             {t("Commencer")}
           </button>
