@@ -226,8 +226,34 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
     return n;
   };
   const budget = env.tv ? TV_CACHE_BUDGET : Infinity;
-  /** Range une source si le budget le permet ; sinon l'enregistrement précédent est retiré. */
-  async function store(id: string, value: SourceToCache) {
+  /**
+   * Écritures du cache, une à la fois : au premier chargement, des centaines de sous-listes se
+   * terminent en quelques secondes, et autant de transactions IndexedDB simultanées depuis le
+   * Worker faisaient tomber l'application sur TV (Chromium 56). Une source écrite deux fois
+   * avant son tour ne l'est qu'avec sa dernière version.
+   */
+  const writes = new Map<string, () => Promise<void>>();
+  let writing = false;
+  function queueWrite(id: string, job: () => Promise<void>) {
+    writes.delete(id);
+    writes.set(id, job);
+    if (writing) return;
+    writing = true;
+    void (async () => {
+      while (writes.size) {
+        const [key, next] = writes.entries().next().value as [string, () => Promise<void>];
+        writes.delete(key);
+        await next().catch(() => undefined);
+        await new Promise((r) => setTimeout(r, 30));
+      }
+      writing = false;
+    })();
+  }
+  /** Range une source (à son tour) si le budget le permet ; sinon l'enregistrement précédent est retiré. */
+  function store(id: string, value: SourceToCache): Promise<void> {
+    return new Promise((resolve) => queueWrite(id, () => storeNow(id, value).then(resolve, resolve)));
+  }
+  async function storeNow(id: string, value: SourceToCache) {
     const before = stored.get(id) ?? 0;
     // Estimation avant compression (~5:1) ; la taille exacte est notée après écriture.
     const guess = value.channels.length * 40 + (value.vodJson?.length ?? 0) / 5;
@@ -555,7 +581,10 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
       const iptv = !!opts?.iptvOrg && source.kind === "m3uUrl" && isIptvOrgList(source.url);
       const pl = await fetchSource(source, onPartial, iptv ? { ...opts, known: knownFor(sid) } : opts);
       if (pl.unchanged) {
-        if (opts?.signature) void touchCache(sid, opts.signature, Date.now(), pl.hash);
+        if (opts?.signature) {
+          const sig = opts.signature;
+          queueWrite("at:" + sid, () => touchCache(sid, sig, Date.now(), pl.hash));
+        }
         return { channels: [], vodCounts: {}, epgUrls: [], fetchedAt: now(), hash: pl.hash, unchanged: true };
       }
       loaded.set(sid, pl.channels);
