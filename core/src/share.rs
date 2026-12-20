@@ -27,12 +27,17 @@ pub fn normalize_code(code: &str) -> String {
 
 /// Code lisible (« ABCD-EFGH ») à partir d'octets aléatoires.
 pub fn code_from_random(random: &[u8]) -> String {
-    let raw: String = random.iter().take(CODE_LEN).map(|b| CODE_ALPHABET[*b as usize % CODE_ALPHABET.len()] as char).collect();
+    let raw: String = random
+        .iter()
+        .take(CODE_LEN)
+        .map(|b| CODE_ALPHABET[*b as usize % CODE_ALPHABET.len()] as char)
+        .collect();
     format!("{}-{}", &raw[..4], &raw[4..])
 }
 
 pub(crate) fn stretch(label: &str, code: &str) -> [u8; 32] {
-    let mut h: [u8; 32] = Sha256::digest(format!("myiptv-share-{label}:{}", normalize_code(code))).into();
+    let mut h: [u8; 32] =
+        Sha256::digest(format!("myiptv-share-{label}:{}", normalize_code(code))).into();
     for _ in 0..ROUNDS {
         h = Sha256::digest(h).into();
     }
@@ -49,7 +54,11 @@ pub fn share_id(code: &str) -> String {
 pub fn seal(code: &str, plain: &[u8], nonce: [u8; 12]) -> Vec<u8> {
     let cipher = Aes256Gcm::new(&stretch("key", code).into());
     let mut out = nonce.to_vec();
-    out.extend(cipher.encrypt(Nonce::from_slice(&nonce), plain).expect("chiffrement AES-GCM"));
+    out.extend(
+        cipher
+            .encrypt(Nonce::from_slice(&nonce), plain)
+            .expect("chiffrement AES-GCM"),
+    );
     out
 }
 
@@ -58,7 +67,9 @@ pub fn open(code: &str, data: &[u8]) -> Result<Vec<u8>, String> {
         return Err("partage illisible".into());
     }
     let cipher = Aes256Gcm::new(&stretch("key", code).into());
-    cipher.decrypt(Nonce::from_slice(&data[..12]), &data[12..]).map_err(|_| "code incorrect".to_string())
+    cipher
+        .decrypt(Nonce::from_slice(&data[..12]), &data[12..])
+        .map_err(|_| "code incorrect".to_string())
 }
 
 #[cfg(test)]

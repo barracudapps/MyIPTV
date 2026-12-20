@@ -47,7 +47,9 @@ fn parse_attrs(s: &str) -> (Vec<(String, String)>, usize) {
 }
 
 fn non_empty(v: Option<&String>) -> Option<String> {
-    v.map(|s| s.trim()).filter(|s| !s.is_empty()).map(str::to_string)
+    v.map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
 }
 
 fn get<'a>(attrs: &'a [(String, String)], key: &str) -> Option<&'a String> {
@@ -74,21 +76,34 @@ pub fn parse_m3u(text: &str, source_id: &str) -> Playlist {
             let (attrs, _) = parse_attrs(rest);
             for key in ["url-tvg", "x-tvg-url", "tvg-url"] {
                 if let Some(v) = get(&attrs, key) {
-                    pl.epg_urls.extend(v.split(',').map(|u| u.trim().to_string()).filter(|u| !u.is_empty()));
+                    pl.epg_urls.extend(
+                        v.split(',')
+                            .map(|u| u.trim().to_string())
+                            .filter(|u| !u.is_empty()),
+                    );
                 }
             }
             if let Some(t) = get(&attrs, "catchup") {
                 header_catchup = Some((
                     t.clone(),
                     get(&attrs, "catchup-source").cloned().unwrap_or_default(),
-                    get(&attrs, "catchup-days").and_then(|d| d.parse().ok()).unwrap_or(7),
+                    get(&attrs, "catchup-days")
+                        .and_then(|d| d.parse().ok())
+                        .unwrap_or(7),
                 ));
             }
         } else if let Some(rest) = line.strip_prefix("#EXTINF:") {
-            let (attrs, title_at) = parse_attrs(rest.trim_start_matches(|c: char| c == '-' || c.is_ascii_digit() || c == '.'));
-            let rest_t = rest.trim_start_matches(|c: char| c == '-' || c.is_ascii_digit() || c == '.');
+            let (attrs, title_at) = parse_attrs(
+                rest.trim_start_matches(|c: char| c == '-' || c.is_ascii_digit() || c == '.'),
+            );
+            let rest_t =
+                rest.trim_start_matches(|c: char| c == '-' || c.is_ascii_digit() || c == '.');
             let title = rest_t.get(title_at..).unwrap_or("").trim().to_string();
-            let name = if title.is_empty() { non_empty(get(&attrs, "tvg-name")).unwrap_or_default() } else { title };
+            let name = if title.is_empty() {
+                non_empty(get(&attrs, "tvg-name")).unwrap_or_default()
+            } else {
+                title
+            };
             pending = Some(Channel {
                 source_id: source_id.to_string(),
                 name,
@@ -98,8 +113,10 @@ pub fn parse_m3u(text: &str, source_id: &str) -> Playlist {
                 tvg_name: non_empty(get(&attrs, "tvg-name")),
                 country: non_empty(get(&attrs, "tvg-country")),
                 language: non_empty(get(&attrs, "tvg-language")),
-                user_agent: non_empty(get(&attrs, "http-user-agent")).or(non_empty(get(&attrs, "user-agent"))),
-                referrer: non_empty(get(&attrs, "http-referrer")).or(non_empty(get(&attrs, "referrer"))),
+                user_agent: non_empty(get(&attrs, "http-user-agent"))
+                    .or(non_empty(get(&attrs, "user-agent"))),
+                referrer: non_empty(get(&attrs, "http-referrer"))
+                    .or(non_empty(get(&attrs, "referrer"))),
                 ..Default::default()
             });
             pending_attrs = attrs;
@@ -142,11 +159,28 @@ pub fn parse_m3u(text: &str, source_id: &str) -> Playlist {
                 ch.name = ch.tvg_id.clone().unwrap_or_else(|| url.to_string());
             }
             // Indicateur explicite de la liste, sinon nom et groupe.
-            ch.adult = pending_attrs.iter().any(|(k, v)| crate::parental::is_adult_flag(k, v)) || crate::parental::is_adult(&ch.name, ch.group.as_deref());
-            ch.countries = crate::lang::detect_countries(&ch.name, ch.group.as_deref(), ch.country.as_deref(), ch.tvg_id.as_deref());
-            ch.languages = crate::lang::detect(&ch.name, ch.group.as_deref(), ch.language.as_deref(), ch.country.as_deref());
+            ch.adult = pending_attrs
+                .iter()
+                .any(|(k, v)| crate::parental::is_adult_flag(k, v))
+                || crate::parental::is_adult(&ch.name, ch.group.as_deref());
+            ch.countries = crate::lang::detect_countries(
+                &ch.name,
+                ch.group.as_deref(),
+                ch.country.as_deref(),
+                ch.tvg_id.as_deref(),
+            );
+            ch.languages = crate::lang::detect(
+                &ch.name,
+                ch.group.as_deref(),
+                ch.language.as_deref(),
+                ch.country.as_deref(),
+            );
             ch.catchup = catchup_from_attrs(&pending_attrs, header_catchup.as_ref());
-            ch.id = format!("{}:{}", source_id, stable_key(&[ch.tvg_id.as_deref().unwrap_or(""), &ch.name, &ch.url]));
+            ch.id = format!(
+                "{}:{}",
+                source_id,
+                stable_key(&[ch.tvg_id.as_deref().unwrap_or(""), &ch.name, &ch.url])
+            );
             match crate::vod::classify_m3u(&ch) {
                 Some(kind) => vod_entries.push((kind, ch)),
                 None => pl.channels.push(ch),
@@ -161,12 +195,18 @@ pub fn parse_m3u(text: &str, source_id: &str) -> Playlist {
     pl
 }
 
-fn catchup_from_attrs(attrs: &[(String, String)], header: Option<&(String, String, u32)>) -> Option<Catchup> {
+fn catchup_from_attrs(
+    attrs: &[(String, String)],
+    header: Option<&(String, String, u32)>,
+) -> Option<Catchup> {
     let kind = get(attrs, "catchup")
         .or_else(|| get(attrs, "catchup-type"))
         .cloned()
         .or_else(|| header.map(|h| h.0.clone()))?;
-    let source = get(attrs, "catchup-source").cloned().or_else(|| header.map(|h| h.1.clone())).unwrap_or_default();
+    let source = get(attrs, "catchup-source")
+        .cloned()
+        .or_else(|| header.map(|h| h.1.clone()))
+        .unwrap_or_default();
     let days = get(attrs, "catchup-days")
         .or_else(|| get(attrs, "tvg-rec"))
         .and_then(|d| d.parse().ok())
@@ -174,8 +214,16 @@ fn catchup_from_attrs(attrs: &[(String, String)], header: Option<&(String, Strin
         .unwrap_or(7);
     match kind.to_ascii_lowercase().as_str() {
         "flussonic" | "flussonic-hls" | "flussonic-ts" | "fs" => Some(Catchup::Flussonic { days }),
-        "append" if !source.is_empty() => Some(Catchup::Template { template: source, append: true, days }),
-        "default" | "" if !source.is_empty() => Some(Catchup::Template { template: source, append: false, days }),
+        "append" if !source.is_empty() => Some(Catchup::Template {
+            template: source,
+            append: true,
+            days,
+        }),
+        "default" | "" if !source.is_empty() => Some(Catchup::Template {
+            template: source,
+            append: false,
+            days,
+        }),
         "shift" | "timeshift" => Some(Catchup::Template {
             template: "?utc={utc}&lutc={lutc}".into(),
             append: true,
@@ -218,8 +266,16 @@ pub fn complete_prefix(text: &str) -> usize {
 
 /// En-tête `#EXTM3U` (guides, replay) à répéter devant chaque morceau analysé à part.
 pub fn header_line(text: &str) -> &str {
-    let first = text.trim_start_matches('\u{feff}').lines().next().unwrap_or("");
-    if first.trim_start().starts_with("#EXTM3U") { first } else { "" }
+    let first = text
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .next()
+        .unwrap_or("");
+    if first.trim_start().starts_with("#EXTM3U") {
+        first
+    } else {
+        ""
+    }
 }
 
 #[cfg(test)]
@@ -247,12 +303,22 @@ http://x/y.m3u8
         assert_eq!(f24.tvg_id.as_deref(), Some("France24.fr"));
         assert_eq!(f24.group.as_deref(), Some("News;Info"));
         assert_eq!(f24.user_agent.as_deref(), Some("Mozilla/5.0"));
-        assert!(matches!(f24.catchup, Some(Catchup::Template { append: true, days: 3, .. })));
+        assert!(matches!(
+            f24.catchup,
+            Some(Catchup::Template {
+                append: true,
+                days: 3,
+                ..
+            })
+        ));
         let arte = &pl.channels[1];
         assert_eq!(arte.group.as_deref(), Some("Culture"));
         assert_eq!(arte.url, "http://arte.example.com/live.ts");
         assert_eq!(arte.referrer.as_deref(), Some("https://arte.tv"));
-        assert!(matches!(arte.catchup, Some(Catchup::Template { append: false, .. })));
+        assert!(matches!(
+            arte.catchup,
+            Some(Catchup::Template { append: false, .. })
+        ));
         assert_eq!(pl.channels[2].name, "Sans attributs");
         assert!(pl.channels.iter().all(|c| c.id.starts_with("s1:")));
     }

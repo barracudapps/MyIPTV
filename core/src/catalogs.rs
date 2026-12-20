@@ -27,7 +27,11 @@ fn s(v: &Value) -> Option<String> {
 fn list(v: &Value) -> Vec<String> {
     match v {
         Value::Array(a) => a.iter().filter_map(s).collect(),
-        Value::String(x) => x.split([';', ',']).map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect(),
+        Value::String(x) => x
+            .split([';', ','])
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty())
+            .collect(),
         _ => vec![],
     }
 }
@@ -46,23 +50,45 @@ fn strip_html(t: &str) -> String {
             _ => {}
         }
     }
-    out.replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'").replace("&nbsp;", " ").split_whitespace().collect::<Vec<_>>().join(" ")
+    out.replace("&amp;", "&")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&nbsp;", " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 // ------------------------------------------------------------------ Internet Archive
 
-pub const ARCHIVE_FIELDS: &[&str] = &["identifier", "title", "year", "language", "subject", "creator", "description", "downloads", "addeddate"];
+pub const ARCHIVE_FIELDS: &[&str] = &[
+    "identifier",
+    "title",
+    "year",
+    "language",
+    "subject",
+    "creator",
+    "description",
+    "downloads",
+    "addeddate",
+];
 
 /// Filtre de licence : domaine public ou Creative Commons déclarés.
 pub const ARCHIVE_LICENSED: &str = "(licenseurl:*publicdomain* OR licenseurl:*creativecommons*)";
 
 /// URL de recherche Internet Archive pour une collection (triée par popularité).
 pub fn archive_search_url(collection: &str, mediatype: &str, rows: usize) -> String {
-    archive_query_url(&format!("collection:{collection} AND mediatype:{mediatype} AND {ARCHIVE_LICENSED}"), rows)
+    archive_query_url(
+        &format!("collection:{collection} AND mediatype:{mediatype} AND {ARCHIVE_LICENSED}"),
+        rows,
+    )
 }
 
 pub fn archive_query_url(query: &str, rows: usize) -> String {
-    let fl: String = ARCHIVE_FIELDS.iter().map(|f| format!("&fl%5B%5D={f}")).collect();
+    let fl: String = ARCHIVE_FIELDS
+        .iter()
+        .map(|f| format!("&fl%5B%5D={f}"))
+        .collect();
     format!("https://archive.org/advancedsearch.php?q={}{fl}&sort%5B%5D=downloads+desc&rows={rows}&page=1&output=json", url_escape(query))
 }
 
@@ -70,21 +96,44 @@ pub fn archive_query_url(query: &str, rows: usize) -> String {
 pub fn librivox_archive_url(language: Option<&str>, rows: usize) -> String {
     let lang_q = language
         .and_then(|l| crate::lang::aliases(l))
-        .map(|a| format!(" AND language:({})", a.iter().filter(|x| x.is_ascii() && x.len() > 2).map(|x| x.to_string()).collect::<Vec<_>>().join(" OR ")))
+        .map(|a| {
+            format!(
+                " AND language:({})",
+                a.iter()
+                    .filter(|x| x.is_ascii() && x.len() > 2)
+                    .map(|x| x.to_string())
+                    .collect::<Vec<_>>()
+                    .join(" OR ")
+            )
+        })
         .unwrap_or_default();
-    archive_query_url(&format!("collection:librivoxaudio{lang_q} AND {ARCHIVE_LICENSED}"), rows)
+    archive_query_url(
+        &format!("collection:librivoxaudio{lang_q} AND {ARCHIVE_LICENSED}"),
+        rows,
+    )
 }
 
 /// Nom de série d'un épisode : « Série - Titre », « Série : Titre », « Série: S3 E23, Titre ».
 fn series_key(raw: &str) -> Option<(String, String)> {
     let p = crate::vod::parse_title(raw);
     if p.episode.is_some() && p.title.len() >= 3 {
-        return Some((p.title.trim_end_matches([':', ',', '-', ' ']).trim().trim_matches(['"', '\'']).trim().to_string(), raw.to_string()));
+        return Some((
+            p.title
+                .trim_end_matches([':', ',', '-', ' '])
+                .trim()
+                .trim_matches(['"', '\''])
+                .trim()
+                .to_string(),
+            raw.to_string(),
+        ));
     }
     for sep in [" - ", " : ", ": ", " – "] {
         if let Some((left, right)) = raw.split_once(sep) {
             let left = left.trim().trim_matches(['"', '\'', ' ']);
-            if left.chars().count() >= 3 && !right.trim().is_empty() && !left.chars().all(|c| c.is_ascii_digit()) {
+            if left.chars().count() >= 3
+                && !right.trim().is_empty()
+                && !left.chars().all(|c| c.is_ascii_digit())
+            {
                 return Some((left.to_string(), right.trim().to_string()));
             }
         }
@@ -95,15 +144,37 @@ fn series_key(raw: &str) -> Option<(String, String)> {
 /// Date contenue dans un titre d'épisode (« February 8, 1955 », « 8 février 1955 », « 1955-02-08 »).
 fn title_date(title: &str) -> Option<(u16, u8, u8)> {
     const MONTHS: &[&[&str]] = &[
-        &["january", "jan", "janvier"], &["february", "feb", "février", "fevrier"], &["march", "mar", "mars"], &["april", "apr", "avril"],
-        &["may", "mai"], &["june", "jun", "juin"], &["july", "jul", "juillet"], &["august", "aug", "août", "aout"],
-        &["september", "sep", "sept", "septembre"], &["october", "oct", "octobre"], &["november", "nov", "novembre"], &["december", "dec", "décembre", "decembre"],
+        &["january", "jan", "janvier"],
+        &["february", "feb", "février", "fevrier"],
+        &["march", "mar", "mars"],
+        &["april", "apr", "avril"],
+        &["may", "mai"],
+        &["june", "jun", "juin"],
+        &["july", "jul", "juillet"],
+        &["august", "aug", "août", "aout"],
+        &["september", "sep", "sept", "septembre"],
+        &["october", "oct", "octobre"],
+        &["november", "nov", "novembre"],
+        &["december", "dec", "décembre", "decembre"],
     ];
     let lower = title.to_lowercase();
-    let words: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric() && c != 'é' && c != 'û').filter(|w| !w.is_empty()).collect();
-    let year = words.iter().filter_map(|w| w.parse::<u16>().ok()).find(|y| (1900..=2100).contains(y))?;
-    let month = words.iter().find_map(|w| MONTHS.iter().position(|m| m.contains(w)))? as u8 + 1;
-    let day = words.iter().filter_map(|w| w.parse::<u8>().ok()).find(|d| (1..=31).contains(d)).unwrap_or(1);
+    let words: Vec<&str> = lower
+        .split(|c: char| !c.is_alphanumeric() && c != 'é' && c != 'û')
+        .filter(|w| !w.is_empty())
+        .collect();
+    let year = words
+        .iter()
+        .filter_map(|w| w.parse::<u16>().ok())
+        .find(|y| (1900..=2100).contains(y))?;
+    let month = words
+        .iter()
+        .find_map(|w| MONTHS.iter().position(|m| m.contains(w)))? as u8
+        + 1;
+    let day = words
+        .iter()
+        .filter_map(|w| w.parse::<u8>().ok())
+        .find(|d| (1..=31).contains(d))
+        .unwrap_or(1);
     Some((year, month, day))
 }
 
@@ -115,13 +186,19 @@ pub fn group_series(items: Vec<VodItem>, source_id: &str) -> Vec<VodItem> {
     let mut rest = Vec::new();
     for it in items {
         match series_key(&it.raw_name) {
-            Some((k, ep_title)) => keyed.entry(crate::vod::fold(&k)).or_default().push((ep_title, VodItem { title: k, ..it })),
+            Some((k, ep_title)) => keyed
+                .entry(crate::vod::fold(&k))
+                .or_default()
+                .push((ep_title, VodItem { title: k, ..it })),
             None => rest.push(it),
         }
     }
     for (key, mut eps) in keyed {
         if eps.len() < 2 {
-            rest.extend(eps.into_iter().map(|(_, i)| VodItem { title: i.raw_name.clone(), ..i }));
+            rest.extend(eps.into_iter().map(|(_, i)| VodItem {
+                title: i.raw_name.clone(),
+                ..i
+            }));
             continue;
         }
         // Épisodes datés (« February 8, 1955 ») : ordre chronologique ; sinon ordre du titre.
@@ -148,7 +225,9 @@ pub fn group_series(items: Vec<VodItem>, source_id: &str) -> Vec<VodItem> {
         };
         let mut n = 0;
         for (ep_title, it) in eps {
-            let VodRef::Archive { identifier } = &it.source_ref else { continue };
+            let VodRef::Archive { identifier } = &it.source_ref else {
+                continue;
+            };
             let p = crate::vod::parse_title(&it.raw_name);
             n += 1;
             series.episodes.push(Episode {
@@ -169,14 +248,22 @@ pub fn group_series(items: Vec<VodItem>, source_id: &str) -> Vec<VodItem> {
 }
 
 pub fn archive_items(json: &Value, kind: VodKind, source_id: &str) -> Vec<VodItem> {
-    let Some(docs) = json.pointer("/response/docs").and_then(Value::as_array) else { return vec![] };
+    let Some(docs) = json.pointer("/response/docs").and_then(Value::as_array) else {
+        return vec![];
+    };
     docs.iter()
         .filter_map(|d| {
             let id = s(&d["identifier"])?;
             let raw = s(&d["title"]).unwrap_or_else(|| id.clone());
             let parsed = crate::vod::parse_title(&raw);
-            let year = s(&d["year"]).and_then(|y| y.get(..4)?.parse().ok()).or(parsed.year);
-            let languages: Vec<String> = list(&d["language"]).iter().filter_map(|l| lang::code_from_alias(l)).map(str::to_string).collect();
+            let year = s(&d["year"])
+                .and_then(|y| y.get(..4)?.parse().ok())
+                .or(parsed.year);
+            let languages: Vec<String> = list(&d["language"])
+                .iter()
+                .filter_map(|l| lang::code_from_alias(l))
+                .map(str::to_string)
+                .collect();
             let creators = list(&d["creator"]);
             let subjects = list(&d["subject"]);
             let adult = crate::parental::is_adult_media(&raw, &subjects);
@@ -192,9 +279,19 @@ pub fn archive_items(json: &Value, kind: VodKind, source_id: &str) -> Vec<VodIte
                 adult,
                 languages,
                 plot: s(&d["description"]).map(|t| strip_html(&t)),
-                directors: if matches!(kind, VodKind::Movie | VodKind::Show | VodKind::Audiobook) { creators.clone() } else { vec![] },
-                cast: if kind == VodKind::Music { creators } else { vec![] },
-                added: s(&d["addeddate"]).and_then(|t| chrono::DateTime::parse_from_rfc3339(&t).ok()).map(|t| t.timestamp()),
+                directors: if matches!(kind, VodKind::Movie | VodKind::Show | VodKind::Audiobook) {
+                    creators.clone()
+                } else {
+                    vec![]
+                },
+                cast: if kind == VodKind::Music {
+                    creators
+                } else {
+                    vec![]
+                },
+                added: s(&d["addeddate"])
+                    .and_then(|t| chrono::DateTime::parse_from_rfc3339(&t).ok())
+                    .map(|t| t.timestamp()),
                 source_ref: VodRef::Archive { identifier: id },
                 ..Default::default()
             })
@@ -205,9 +302,22 @@ pub fn archive_items(json: &Value, kind: VodKind, source_id: &str) -> Vec<VodIte
 /// Fichiers lisibles d'un élément Internet Archive (`/metadata/<id>`).
 /// Vidéo : la meilleure version web ; audio : une piste par fichier, dans l'ordre.
 pub fn archive_files(meta: &Value, video: bool) -> Vec<Episode> {
-    let id = meta.pointer("/metadata/identifier").and_then(s).unwrap_or_default();
-    let Some(files) = meta["files"].as_array() else { return vec![] };
-    let url = |name: &str| format!("https://archive.org/download/{id}/{}", name.split('/').map(|p| url_escape(p)).collect::<Vec<_>>().join("/"));
+    let id = meta
+        .pointer("/metadata/identifier")
+        .and_then(s)
+        .unwrap_or_default();
+    let Some(files) = meta["files"].as_array() else {
+        return vec![];
+    };
+    let url = |name: &str| {
+        format!(
+            "https://archive.org/download/{id}/{}",
+            name.split('/')
+                .map(|p| url_escape(p))
+                .collect::<Vec<_>>()
+                .join("/")
+        )
+    };
     if video {
         let rank = |f: &Value| -> Option<u8> {
             let name = s(&f["name"])?.to_lowercase();
@@ -234,7 +344,15 @@ pub fn archive_files(meta: &Value, video: bool) -> Vec<Episode> {
             .max_by_key(|(r, _)| *r)
             .map(|(_, f)| {
                 let name = s(&f["name"]).unwrap_or_default();
-                vec![Episode { id: format!("{id}/{name}"), season: 1, episode: 1, title: s(&f["title"]).unwrap_or(name.clone()), url: url(&name), duration: s(&f["length"]).and_then(parse_len), ..Default::default() }]
+                vec![Episode {
+                    id: format!("{id}/{name}"),
+                    season: 1,
+                    episode: 1,
+                    title: s(&f["title"]).unwrap_or(name.clone()),
+                    url: url(&name),
+                    duration: s(&f["length"]).and_then(parse_len),
+                    ..Default::default()
+                }]
             })
             .unwrap_or_default()
     } else {
@@ -242,7 +360,8 @@ pub fn archive_files(meta: &Value, video: bool) -> Vec<Episode> {
             .iter()
             .filter(|f| {
                 let n = s(&f["name"]).unwrap_or_default().to_lowercase();
-                (n.ends_with(".mp3") || n.ends_with(".ogg")) && s(&f["source"]).as_deref() != Some("metadata")
+                (n.ends_with(".mp3") || n.ends_with(".ogg"))
+                    && s(&f["source"]).as_deref() != Some("metadata")
             })
             .collect();
         // Une seule version par piste (le MP3 VBR est préféré aux variantes 64 kb).
@@ -252,7 +371,11 @@ pub fn archive_files(meta: &Value, video: bool) -> Vec<Episode> {
             .into_iter()
             .filter(|f| {
                 let n = s(&f["name"]).unwrap_or_default();
-                let stem = n.trim_end_matches(".mp3").trim_end_matches(".ogg").trim_end_matches("_64kb").to_string();
+                let stem = n
+                    .trim_end_matches(".mp3")
+                    .trim_end_matches(".ogg")
+                    .trim_end_matches("_64kb")
+                    .to_string();
                 seen.insert(stem)
             })
             .enumerate()
@@ -262,7 +385,8 @@ pub fn archive_files(meta: &Value, video: bool) -> Vec<Episode> {
                     id: format!("{id}/{name}"),
                     season: 1,
                     episode: i as u32 + 1,
-                    title: s(&f["title"]).unwrap_or_else(|| name.rsplit('/').next().unwrap_or(&name).to_string()),
+                    title: s(&f["title"])
+                        .unwrap_or_else(|| name.rsplit('/').next().unwrap_or(&name).to_string()),
                     url: url(&name),
                     duration: s(&f["length"]).and_then(parse_len),
                     ..Default::default()
@@ -275,7 +399,9 @@ pub fn archive_files(meta: &Value, video: bool) -> Vec<Episode> {
 fn url_escape(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
             _ => format!("%{b:02X}"),
         })
         .collect()
@@ -305,14 +431,22 @@ pub fn radio_search_url(countrycode: Option<&str>, limit: usize) -> String {
 }
 
 pub fn radio_items(json: &Value, source_id: &str) -> Vec<VodItem> {
-    let Some(arr) = json.as_array() else { return vec![] };
+    let Some(arr) = json.as_array() else {
+        return vec![];
+    };
     arr.iter()
         .filter_map(|r| {
             let uuid = s(&r["stationuuid"])?;
             let url = s(&r["url_resolved"]).or_else(|| s(&r["url"]))?;
-            let mut languages: Vec<String> = list(&r["languagecodes"]).into_iter().filter_map(|l| lang::code_from_alias(&l).map(str::to_string)).collect();
+            let mut languages: Vec<String> = list(&r["languagecodes"])
+                .into_iter()
+                .filter_map(|l| lang::code_from_alias(&l).map(str::to_string))
+                .collect();
             if languages.is_empty() {
-                languages = s(&r["countrycode"]).and_then(|c| lang::lang_from_country(&c)).map(|l| vec![l.to_string()]).unwrap_or_default();
+                languages = s(&r["countrycode"])
+                    .and_then(|c| lang::lang_from_country(&c))
+                    .map(|l| vec![l.to_string()])
+                    .unwrap_or_default();
             }
             Some(VodItem {
                 id: format!("{source_id}:{}", stable_key(&[&uuid])),
@@ -324,7 +458,9 @@ pub fn radio_items(json: &Value, source_id: &str) -> Vec<VodItem> {
                 poster: s(&r["favicon"]),
                 category: s(&r["country"]),
                 genres: list(&r["tags"]).into_iter().take(4).collect(),
-                countries: s(&r["countrycode"]).map(|c| vec![c.to_uppercase()]).unwrap_or_default(),
+                countries: s(&r["countrycode"])
+                    .map(|c| vec![c.to_uppercase()])
+                    .unwrap_or_default(),
                 languages,
                 live: true,
                 ..Default::default()
@@ -336,26 +472,44 @@ pub fn radio_items(json: &Value, source_id: &str) -> Vec<VodItem> {
 // ------------------------------------------------------------------ Podcasts
 
 pub fn podcast_chart_url(country: &str, limit: usize) -> String {
-    format!("https://itunes.apple.com/{}/rss/toppodcasts/limit={limit}/json", country.to_lowercase())
+    format!(
+        "https://itunes.apple.com/{}/rss/toppodcasts/limit={limit}/json",
+        country.to_lowercase()
+    )
 }
 
 /// Identifiants du classement (ancien format JSON d'Apple).
 pub fn podcast_chart_ids(json: &Value) -> Vec<String> {
-    json.pointer("/feed/entry").and_then(Value::as_array).map(|e| e.iter().filter_map(|x| x.pointer("/id/attributes/im:id").and_then(s)).collect()).unwrap_or_default()
+    json.pointer("/feed/entry")
+        .and_then(Value::as_array)
+        .map(|e| {
+            e.iter()
+                .filter_map(|x| x.pointer("/id/attributes/im:id").and_then(s))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 pub fn podcast_lookup_url(ids: &[String], country: &str) -> String {
-    format!("https://itunes.apple.com/lookup?id={}&country={}", ids.join(","), country)
+    format!(
+        "https://itunes.apple.com/lookup?id={}&country={}",
+        ids.join(","),
+        country
+    )
 }
 
 pub fn podcast_search_url(term: &str, country: &str, limit: usize) -> String {
     let t: String = url_escape(term);
-    format!("https://itunes.apple.com/search?media=podcast&term={t}&country={country}&limit={limit}")
+    format!(
+        "https://itunes.apple.com/search?media=podcast&term={t}&country={country}&limit={limit}"
+    )
 }
 
 /// Résultats de l'annuaire (lookup ou search) -> podcasts, langue déduite du pays du classement.
 pub fn podcast_items(json: &Value, source_id: &str, language: Option<&str>) -> Vec<VodItem> {
-    let Some(arr) = json["results"].as_array() else { return vec![] };
+    let Some(arr) = json["results"].as_array() else {
+        return vec![];
+    };
     arr.iter()
         .filter_map(|p| {
             let feed = s(&p["feedUrl"])?;
@@ -368,10 +522,15 @@ pub fn podcast_items(json: &Value, source_id: &str, language: Option<&str>) -> V
                 raw_name: s(&p["collectionName"])?,
                 poster: s(&p["artworkUrl600"]).or_else(|| s(&p["artworkUrl100"])),
                 category: s(&p["primaryGenreName"]),
-                genres: list(&p["genres"]).into_iter().filter(|g| g != "Podcasts").collect(),
+                genres: list(&p["genres"])
+                    .into_iter()
+                    .filter(|g| g != "Podcasts")
+                    .collect(),
                 languages: language.map(|l| vec![l.to_string()]).unwrap_or_default(),
                 directors: s(&p["artistName"]).into_iter().collect(),
-                added: s(&p["releaseDate"]).and_then(|t| chrono::DateTime::parse_from_rfc3339(&t).ok()).map(|t| t.timestamp()),
+                added: s(&p["releaseDate"])
+                    .and_then(|t| chrono::DateTime::parse_from_rfc3339(&t).ok())
+                    .map(|t| t.timestamp()),
                 url: Some(feed),
                 ..Default::default()
             })
@@ -426,15 +585,21 @@ pub fn rss_episodes(xml: &[u8], item_id: &str) -> (Vec<Episode>, Option<String>)
                 }
                 text.clear();
             }
-            Ok(Event::Text(t)) if field.is_some() => text.push_str(&t.unescape().unwrap_or_default()),
+            Ok(Event::Text(t)) if field.is_some() => {
+                text.push_str(&t.unescape().unwrap_or_default())
+            }
             Ok(Event::CData(t)) if field.is_some() => text.push_str(&String::from_utf8_lossy(&t)),
             Ok(Event::End(e)) => {
                 if let Some(f) = field.take() {
                     let v = std::mem::take(&mut text).trim().to_string();
                     match (f, cur.as_mut()) {
                         ("title", Some(c)) => c.title = v,
-                        ("desc", Some(c)) if c.plot.is_none() => c.plot = Some(strip_html(&v).chars().take(600).collect()),
-                        ("desc", None) if channel_desc.is_none() => channel_desc = Some(strip_html(&v)),
+                        ("desc", Some(c)) if c.plot.is_none() => {
+                            c.plot = Some(strip_html(&v).chars().take(600).collect())
+                        }
+                        ("desc", None) if channel_desc.is_none() => {
+                            channel_desc = Some(strip_html(&v))
+                        }
                         ("date", Some(c)) => c.air_date = Some(v),
                         ("duration", Some(c)) => c.duration = parse_len(v),
                         _ => {}
@@ -480,17 +645,32 @@ mod tests {
             {"name":"nosferatu_512kb.mp4","format":"512Kb MPEG4"},
             {"name":"nosferatu.mp4","format":"h.264","length":"5640.2"}]});
         let f = archive_files(&meta, true);
-        assert_eq!(f[0].url, "https://archive.org/download/nosferatu/nosferatu.mp4");
+        assert_eq!(
+            f[0].url,
+            "https://archive.org/download/nosferatu/nosferatu.mp4"
+        );
         assert_eq!(f[0].duration, Some(5640));
     }
 
     #[test]
     fn groups_archive_episodes_into_series() {
-        let mk = |id: &str, title: &str| VodItem { id: id.into(), title: title.into(), raw_name: title.into(), kind: Some(VodKind::Show), source_ref: VodRef::Archive { identifier: id.into() }, ..Default::default() };
+        let mk = |id: &str, title: &str| VodItem {
+            id: id.into(),
+            title: title.into(),
+            raw_name: title.into(),
+            kind: Some(VodKind::Show),
+            source_ref: VodRef::Archive {
+                identifier: id.into(),
+            },
+            ..Default::default()
+        };
         let items = vec![
             mk("a", "Sherlock Holmes - The Case of Lady Beryl"),
             mk("b", "Sherlock Holmes - The Case of the Shy Ballerina"),
-            mk("c", "The Andy Griffith Show: S3 E23, Andy Discovers America"),
+            mk(
+                "c",
+                "The Andy Griffith Show: S3 E23, Andy Discovers America",
+            ),
             mk("d", "The Andy Griffith Show: S1 E2, Manhunt"),
             mk("e", "Lucy meets John Wayne"),
             mk("f", "Tales: one-off"),
@@ -498,17 +678,47 @@ mod tests {
             mk("h", "''Burns and Allen'' - Episode B"),
         ];
         let out = group_series(items, "ia");
-        let series: Vec<_> = out.iter().filter(|i| i.kind == Some(VodKind::Series)).collect();
+        let series: Vec<_> = out
+            .iter()
+            .filter(|i| i.kind == Some(VodKind::Series))
+            .collect();
         assert_eq!(series.len(), 3);
         assert!(series.iter().any(|s| s.title == "Burns and Allen"));
-        let andy = series.iter().find(|s| s.title == "The Andy Griffith Show").unwrap();
-        assert_eq!(andy.episodes.iter().map(|e| (e.season, e.episode)).collect::<Vec<_>>(), vec![(1, 2), (3, 23)]);
+        let andy = series
+            .iter()
+            .find(|s| s.title == "The Andy Griffith Show")
+            .unwrap();
+        assert_eq!(
+            andy.episodes
+                .iter()
+                .map(|e| (e.season, e.episode))
+                .collect::<Vec<_>>(),
+            vec![(1, 2), (3, 23)]
+        );
         assert_eq!(andy.episodes[0].url, "archive:d");
-        assert!(out.iter().any(|i| i.title == "Lucy meets John Wayne" && i.kind == Some(VodKind::Show)));
-        assert!(out.iter().any(|i| i.title == "Tales: one-off"), "une seule occurrence : reste une émission");
+        assert!(out
+            .iter()
+            .any(|i| i.title == "Lucy meets John Wayne" && i.kind == Some(VodKind::Show)));
+        assert!(
+            out.iter().any(|i| i.title == "Tales: one-off"),
+            "une seule occurrence : reste une émission"
+        );
         assert!(archive_search_url("classic_tv", "movies", 10).contains("licenseurl"));
-        let dated = group_series(vec![mk("x", "Love of Life - February 8, 1955"), mk("y", "Love of Life - March 20, 1953")], "ia");
-        assert_eq!(dated[0].episodes.iter().map(|e| e.title.as_str()).collect::<Vec<_>>(), vec!["March 20, 1953", "February 8, 1955"]);
+        let dated = group_series(
+            vec![
+                mk("x", "Love of Life - February 8, 1955"),
+                mk("y", "Love of Life - March 20, 1953"),
+            ],
+            "ia",
+        );
+        assert_eq!(
+            dated[0]
+                .episodes
+                .iter()
+                .map(|e| e.title.as_str())
+                .collect::<Vec<_>>(),
+            vec!["March 20, 1953", "February 8, 1955"]
+        );
         assert_eq!(title_date("8 février 1955"), Some((1955, 2, 8)));
     }
 
@@ -526,7 +736,10 @@ mod tests {
         </channel></rss>"#;
         let (eps, desc) = rss_episodes(rss, "p");
         assert_eq!(eps.len(), 2);
-        assert_eq!((eps[0].title.as_str(), eps[0].episode, eps[0].duration), ("Ep 2", 2, Some(3723)));
+        assert_eq!(
+            (eps[0].title.as_str(), eps[0].episode, eps[0].duration),
+            ("Ep 2", 2, Some(3723))
+        );
         assert_eq!(eps[1].plot.as_deref(), Some("Intro"));
         assert_eq!(desc.as_deref(), Some("Un podcast"));
     }

@@ -18,7 +18,9 @@ fn enc(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
         match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
             _ => out.push_str(&format!("%{b:02X}")),
         }
     }
@@ -28,11 +30,20 @@ fn enc(s: &str) -> String {
 impl<'a> XtreamAccount<'a> {
     pub fn base(&self) -> String {
         let s = self.server.trim().trim_end_matches('/');
-        if s.starts_with("http://") || s.starts_with("https://") { s.to_string() } else { format!("http://{s}") }
+        if s.starts_with("http://") || s.starts_with("https://") {
+            s.to_string()
+        } else {
+            format!("http://{s}")
+        }
     }
 
     pub fn api_url(&self, action: Option<&str>) -> String {
-        let mut u = format!("{}/player_api.php?username={}&password={}", self.base(), enc(self.username), enc(self.password));
+        let mut u = format!(
+            "{}/player_api.php?username={}&password={}",
+            self.base(),
+            enc(self.username),
+            enc(self.password)
+        );
         if let Some(a) = action {
             u.push_str("&action=");
             u.push_str(a);
@@ -41,12 +52,24 @@ impl<'a> XtreamAccount<'a> {
     }
 
     pub fn xmltv_url(&self) -> String {
-        format!("{}/xmltv.php?username={}&password={}", self.base(), enc(self.username), enc(self.password))
+        format!(
+            "{}/xmltv.php?username={}&password={}",
+            self.base(),
+            enc(self.username),
+            enc(self.password)
+        )
     }
 
     pub fn live_url(&self, stream_id: u64) -> String {
         let ext = if self.output == "m3u8" { "m3u8" } else { "ts" };
-        format!("{}/live/{}/{}/{}.{}", self.base(), enc(self.username), enc(self.password), stream_id, ext)
+        format!(
+            "{}/live/{}/{}/{}.{}",
+            self.base(),
+            enc(self.username),
+            enc(self.password),
+            stream_id,
+            ext
+        )
     }
 }
 
@@ -69,17 +92,35 @@ fn as_str(v: &Value) -> Option<String> {
 }
 
 /// Convertit `get_live_categories` + `get_live_streams` en chaînes.
-pub fn live_channels(acc: &XtreamAccount, source_id: &str, categories: &Value, streams: &Value) -> Vec<Channel> {
+pub fn live_channels(
+    acc: &XtreamAccount,
+    source_id: &str,
+    categories: &Value,
+    streams: &Value,
+) -> Vec<Channel> {
     let cat_name = |id: &str| -> Option<String> {
-        categories.as_array()?.iter().find(|c| c.get("category_id").and_then(as_str).as_deref() == Some(id))?.get("category_name").and_then(as_str)
+        categories
+            .as_array()?
+            .iter()
+            .find(|c| c.get("category_id").and_then(as_str).as_deref() == Some(id))?
+            .get("category_name")
+            .and_then(as_str)
     };
-    let Some(arr) = streams.as_array() else { return vec![] };
+    let Some(arr) = streams.as_array() else {
+        return vec![];
+    };
     arr.iter()
         .filter_map(|s| {
             let stream_id = s.get("stream_id").and_then(as_u64)?;
-            let name = s.get("name").and_then(as_str).unwrap_or_else(|| format!("Flux {stream_id}"));
+            let name = s
+                .get("name")
+                .and_then(as_str)
+                .unwrap_or_else(|| format!("Flux {stream_id}"));
             let archive = s.get("tv_archive").and_then(as_u64).unwrap_or(0) == 1;
-            let group = s.get("category_id").and_then(as_str).and_then(|c| cat_name(&c));
+            let group = s
+                .get("category_id")
+                .and_then(as_str)
+                .and_then(|c| cat_name(&c));
             let flagged = s.get("is_adult").and_then(as_u64).unwrap_or(0) == 1;
             let adult = flagged || crate::parental::is_adult(&name, group.as_deref());
             let days = s.get("tv_archive_duration").and_then(as_u64).unwrap_or(0) as u32;
@@ -114,42 +155,93 @@ pub fn live_channels(acc: &XtreamAccount, source_id: &str, categories: &Value, s
 use crate::vod::{Episode, Person, Season, VodDetail, VodItem, VodKind, VodRef};
 
 fn names(v: Option<&Value>) -> Vec<String> {
-    v.and_then(as_str).map(|s| s.split([',', '/']).map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect()).unwrap_or_default()
+    v.and_then(as_str)
+        .map(|s| {
+            s.split([',', '/'])
+                .map(|p| p.trim().to_string())
+                .filter(|p| !p.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn rating10(v: &Value) -> Option<f32> {
-    v.get("rating").and_then(as_str).and_then(|r| r.parse::<f32>().ok()).filter(|r| *r > 0.0).map(|r| if r > 10.0 { r / 10.0 } else { r })
+    v.get("rating")
+        .and_then(as_str)
+        .and_then(|r| r.parse::<f32>().ok())
+        .filter(|r| *r > 0.0)
+        .map(|r| if r > 10.0 { r / 10.0 } else { r })
 }
 
 fn year_of(v: &Value) -> Option<u16> {
-    ["year", "releaseDate", "releasedate", "release_date"].iter().find_map(|k| v.get(*k).and_then(as_str)).and_then(|d| d.get(..4)?.parse().ok())
+    ["year", "releaseDate", "releasedate", "release_date"]
+        .iter()
+        .find_map(|k| v.get(*k).and_then(as_str))
+        .and_then(|d| d.get(..4)?.parse().ok())
 }
 
 fn trailer(v: &Value) -> Option<String> {
-    v.get("youtube_trailer").and_then(as_str).map(|t| t.rsplit(['=', '/']).next().unwrap_or(&t).to_string()).filter(|t| t.len() >= 6)
+    v.get("youtube_trailer")
+        .and_then(as_str)
+        .map(|t| t.rsplit(['=', '/']).next().unwrap_or(&t).to_string())
+        .filter(|t| t.len() >= 6)
 }
 
 impl<'a> XtreamAccount<'a> {
     pub fn movie_url(&self, id: u64, ext: &str) -> String {
-        format!("{}/movie/{}/{}/{}.{}", self.base(), enc(self.username), enc(self.password), id, ext)
+        format!(
+            "{}/movie/{}/{}/{}.{}",
+            self.base(),
+            enc(self.username),
+            enc(self.password),
+            id,
+            ext
+        )
     }
     pub fn episode_url(&self, id: &str, ext: &str) -> String {
-        format!("{}/series/{}/{}/{}.{}", self.base(), enc(self.username), enc(self.password), id, ext)
+        format!(
+            "{}/series/{}/{}/{}.{}",
+            self.base(),
+            enc(self.username),
+            enc(self.password),
+            id,
+            ext
+        )
     }
     fn vod_ref(&self, id: u64, container: Option<String>) -> VodRef {
-        VodRef::Xtream { server: self.base(), username: self.username.into(), password: self.password.into(), id, container }
+        VodRef::Xtream {
+            server: self.base(),
+            username: self.username.into(),
+            password: self.password.into(),
+            id,
+            container,
+        }
     }
 }
 
 fn category_lookup(categories: &Value) -> std::collections::HashMap<String, String> {
     categories
         .as_array()
-        .map(|a| a.iter().filter_map(|c| Some((c.get("category_id").and_then(as_str)?, c.get("category_name").and_then(as_str)?))).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|c| {
+                    Some((
+                        c.get("category_id").and_then(as_str)?,
+                        c.get("category_name").and_then(as_str)?,
+                    ))
+                })
+                .collect()
+        })
         .unwrap_or_default()
 }
 
 /// `get_vod_categories` + `get_vod_streams` -> films.
-pub fn vod_items(acc: &XtreamAccount, source_id: &str, categories: &Value, streams: &Value) -> Vec<VodItem> {
+pub fn vod_items(
+    acc: &XtreamAccount,
+    source_id: &str,
+    categories: &Value,
+    streams: &Value,
+) -> Vec<VodItem> {
     let cats = category_lookup(categories);
     streams
         .as_array()
@@ -158,8 +250,14 @@ pub fn vod_items(acc: &XtreamAccount, source_id: &str, categories: &Value, strea
                 .filter_map(|v| {
                     let id = v.get("stream_id").and_then(as_u64)?;
                     let raw = v.get("name").and_then(as_str)?;
-                    let ext = v.get("container_extension").and_then(as_str).unwrap_or_else(|| "mp4".into());
-                    let category = v.get("category_id").and_then(as_str).and_then(|c| cats.get(&c).cloned());
+                    let ext = v
+                        .get("container_extension")
+                        .and_then(as_str)
+                        .unwrap_or_else(|| "mp4".into());
+                    let category = v
+                        .get("category_id")
+                        .and_then(as_str)
+                        .and_then(|c| cats.get(&c).cloned());
                     let parsed = crate::vod::parse_title(&raw);
                     Some(VodItem {
                         id: format!("{source_id}:m{id}"),
@@ -168,7 +266,9 @@ pub fn vod_items(acc: &XtreamAccount, source_id: &str, categories: &Value, strea
                         languages: crate::lang::detect(&raw, category.as_deref(), None, None),
                         adult: v.get("is_adult").and_then(as_u64) == Some(1)
                             || crate::parental::is_adult(&raw, category.as_deref())
-                            || names(v.get("genre")).iter().any(|g| crate::parental::is_adult(g, None)),
+                            || names(v.get("genre"))
+                                .iter()
+                                .any(|g| crate::parental::is_adult(g, None)),
                         title: parsed.title,
                         year: year_of(v).or(parsed.year),
                         raw_name: raw,
@@ -181,7 +281,11 @@ pub fn vod_items(acc: &XtreamAccount, source_id: &str, categories: &Value, strea
                         cast: names(v.get("cast")),
                         directors: names(v.get("director")),
                         added: v.get("added").and_then(as_u64).map(|t| t as i64),
-                        tmdb_id: v.get("tmdb").or_else(|| v.get("tmdb_id")).and_then(as_u64).filter(|t| *t > 0),
+                        tmdb_id: v
+                            .get("tmdb")
+                            .or_else(|| v.get("tmdb_id"))
+                            .and_then(as_u64)
+                            .filter(|t| *t > 0),
                         trailer: trailer(v),
                         source_ref: acc.vod_ref(id, Some(ext)),
                         ..Default::default()
@@ -193,7 +297,12 @@ pub fn vod_items(acc: &XtreamAccount, source_id: &str, categories: &Value, strea
 }
 
 /// `get_series_categories` + `get_series` -> séries (épisodes chargés à la demande).
-pub fn series_items(acc: &XtreamAccount, source_id: &str, categories: &Value, series: &Value) -> Vec<VodItem> {
+pub fn series_items(
+    acc: &XtreamAccount,
+    source_id: &str,
+    categories: &Value,
+    series: &Value,
+) -> Vec<VodItem> {
     let cats = category_lookup(categories);
     series
         .as_array()
@@ -202,19 +311,28 @@ pub fn series_items(acc: &XtreamAccount, source_id: &str, categories: &Value, se
                 .filter_map(|v| {
                     let id = v.get("series_id").and_then(as_u64)?;
                     let raw = v.get("name").and_then(as_str)?;
-                    let category = v.get("category_id").and_then(as_str).and_then(|c| cats.get(&c).cloned());
+                    let category = v
+                        .get("category_id")
+                        .and_then(as_str)
+                        .and_then(|c| cats.get(&c).cloned());
                     let parsed = crate::vod::parse_title(&raw);
                     Some(VodItem {
                         id: format!("{source_id}:s{id}"),
                         source_id: source_id.into(),
                         kind: Some(VodKind::Series),
                         languages: crate::lang::detect(&raw, category.as_deref(), None, None),
-                        adult: crate::parental::is_adult(&raw, category.as_deref()) || names(v.get("genre")).iter().any(|g| crate::parental::is_adult(g, None)),
+                        adult: crate::parental::is_adult(&raw, category.as_deref())
+                            || names(v.get("genre"))
+                                .iter()
+                                .any(|g| crate::parental::is_adult(g, None)),
                         title: parsed.title,
                         year: year_of(v).or(parsed.year),
                         raw_name: raw,
                         poster: v.get("cover").and_then(as_str),
-                        backdrop: v.get("backdrop_path").and_then(|b| b.as_array().and_then(|a| a.first()).or(Some(b))).and_then(as_str),
+                        backdrop: v
+                            .get("backdrop_path")
+                            .and_then(|b| b.as_array().and_then(|a| a.first()).or(Some(b)))
+                            .and_then(as_str),
                         category,
                         genres: names(v.get("genre")),
                         rating: rating10(v),
@@ -251,10 +369,18 @@ fn enrich_from_info(item: &mut VodItem, info: &Value) {
     if poster.is_some() {
         item.poster = poster;
     }
-    if let Some(b) = info.get("backdrop_path").and_then(|b| b.as_array().and_then(|a| a.first()).or(Some(b))).and_then(as_str) {
+    if let Some(b) = info
+        .get("backdrop_path")
+        .and_then(|b| b.as_array().and_then(|a| a.first()).or(Some(b)))
+        .and_then(as_str)
+    {
         item.backdrop = Some(b);
     }
-    for (dst, key) in [(&mut item.cast, "cast"), (&mut item.directors, "director"), (&mut item.genres, "genre")] {
+    for (dst, key) in [
+        (&mut item.cast, "cast"),
+        (&mut item.directors, "director"),
+        (&mut item.genres, "genre"),
+    ] {
         let v = names(info.get(key));
         if !v.is_empty() {
             *dst = v;
@@ -266,19 +392,37 @@ fn enrich_from_info(item: &mut VodItem, info: &Value) {
     item.year = item.year.or_else(|| year_of(info));
     item.rating = rating10(info).or(item.rating);
     item.trailer = trailer(info).or(item.trailer.take());
-    item.tmdb_id = info.get("tmdb_id").and_then(as_u64).filter(|t| *t > 0).or(item.tmdb_id);
-    item.duration = info.get("duration_secs").and_then(as_u64).map(|d| d as u32).or(item.duration);
+    item.tmdb_id = info
+        .get("tmdb_id")
+        .and_then(as_u64)
+        .filter(|t| *t > 0)
+        .or(item.tmdb_id);
+    item.duration = info
+        .get("duration_secs")
+        .and_then(as_u64)
+        .map(|d| d as u32)
+        .or(item.duration);
 }
 
 fn people(names: &[String], role: Option<&str>) -> Vec<Person> {
-    names.iter().map(|n| Person { name: n.clone(), role: role.map(str::to_string), ..Default::default() }).collect()
+    names
+        .iter()
+        .map(|n| Person {
+            name: n.clone(),
+            role: role.map(str::to_string),
+            ..Default::default()
+        })
+        .collect()
 }
 
 /// `get_vod_info` -> fiche film.
 pub fn movie_detail(mut item: VodItem, resp: &Value) -> VodDetail {
     let info = resp.get("info").cloned().unwrap_or_default();
     enrich_from_info(&mut item, &info);
-    let age = info.get("age").and_then(as_str).and_then(|a| crate::parental::age_from_rating(&a));
+    let age = info
+        .get("age")
+        .and_then(as_str)
+        .and_then(|a| crate::parental::age_from_rating(&a));
     VodDetail {
         cast: people(&item.cast, None),
         crew: people(&item.directors, Some("Réalisation")),
@@ -296,7 +440,16 @@ pub fn series_detail(acc: &XtreamAccount, mut item: VodItem, resp: &Value) -> Vo
     let names_of: std::collections::HashMap<u32, String> = resp
         .get("seasons")
         .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(|s| Some((s.get("season_number").and_then(as_u64)? as u32, s.get("name").and_then(as_str)?))).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|s| {
+                    Some((
+                        s.get("season_number").and_then(as_u64)? as u32,
+                        s.get("name").and_then(as_str)?,
+                    ))
+                })
+                .collect()
+        })
         .unwrap_or_default();
     let mut seasons: Vec<Season> = resp
         .get("episodes")
@@ -311,15 +464,22 @@ pub fn series_detail(acc: &XtreamAccount, mut item: VodItem, resp: &Value) -> Vo
                             a.iter()
                                 .filter_map(|e| {
                                     let id = e.get("id").and_then(as_str)?;
-                                    let ext = e.get("container_extension").and_then(as_str).unwrap_or_else(|| "mp4".into());
+                                    let ext = e
+                                        .get("container_extension")
+                                        .and_then(as_str)
+                                        .unwrap_or_else(|| "mp4".into());
                                     let ei = e.get("info").cloned().unwrap_or_default();
                                     Some(Episode {
                                         id: format!("{}:{id}", item.id),
                                         season: number,
-                                        episode: e.get("episode_num").and_then(as_u64).unwrap_or(0) as u32,
+                                        episode: e.get("episode_num").and_then(as_u64).unwrap_or(0)
+                                            as u32,
                                         title: e.get("title").and_then(as_str).unwrap_or_default(),
                                         url: acc.episode_url(&id, &ext),
-                                        duration: ei.get("duration_secs").and_then(as_u64).map(|d| d as u32),
+                                        duration: ei
+                                            .get("duration_secs")
+                                            .and_then(as_u64)
+                                            .map(|d| d as u32),
                                         plot: ei.get("plot").and_then(as_str),
                                         still: ei.get("movie_image").and_then(as_str),
                                         air_date: ei.get("releasedate").and_then(as_str),
@@ -328,7 +488,14 @@ pub fn series_detail(acc: &XtreamAccount, mut item: VodItem, resp: &Value) -> Vo
                                 .collect::<Vec<_>>()
                         })
                         .unwrap_or_default();
-                    Season { number, name: names_of.get(&number).cloned().unwrap_or_else(|| format!("Saison {number}")), episodes }
+                    Season {
+                        number,
+                        name: names_of
+                            .get(&number)
+                            .cloned()
+                            .unwrap_or_else(|| format!("Saison {number}")),
+                        episodes,
+                    }
                 })
                 .collect()
         })
@@ -337,7 +504,13 @@ pub fn series_detail(acc: &XtreamAccount, mut item: VodItem, resp: &Value) -> Vo
     for s in &mut seasons {
         s.episodes.sort_by_key(|e| e.episode);
     }
-    VodDetail { cast: people(&item.cast, None), crew: people(&item.directors, Some("Réalisation")), seasons, item, ..Default::default() }
+    VodDetail {
+        cast: people(&item.cast, None),
+        crew: people(&item.directors, Some("Réalisation")),
+        seasons,
+        item,
+        ..Default::default()
+    }
 }
 
 #[cfg(test)]
@@ -347,7 +520,12 @@ mod tests {
 
     #[test]
     fn builds_urls_and_channels() {
-        let acc = XtreamAccount { server: "example.com:8080/", username: "u s", password: "p&w", output: "ts" };
+        let acc = XtreamAccount {
+            server: "example.com:8080/",
+            username: "u s",
+            password: "p&w",
+            output: "ts",
+        };
         assert_eq!(acc.api_url(Some("get_live_streams")), "http://example.com:8080/player_api.php?username=u%20s&password=p%26w&action=get_live_streams");
         let cats = json!([{ "category_id": "3", "category_name": "Infos" }]);
         let streams = json!([
@@ -359,13 +537,25 @@ mod tests {
         assert_eq!(ch.len(), 2);
         assert_eq!(ch[0].group.as_deref(), Some("Infos"));
         assert_eq!(ch[0].url, "http://example.com:8080/live/u%20s/p%26w/42.ts");
-        assert!(matches!(ch[0].catchup, Some(Catchup::Xtream { stream_id: 42, days: 5, .. })));
+        assert!(matches!(
+            ch[0].catchup,
+            Some(Catchup::Xtream {
+                stream_id: 42,
+                days: 5,
+                ..
+            })
+        ));
         assert!(ch[1].catchup.is_none());
     }
 
     #[test]
     fn converts_vod_and_series_detail() {
-        let acc = XtreamAccount { server: "h", username: "u", password: "p", output: "ts" };
+        let acc = XtreamAccount {
+            server: "h",
+            username: "u",
+            password: "p",
+            output: "ts",
+        };
         let cats = json!([{ "category_id": "9", "category_name": "FR | Action" }]);
         let vod = json!([{ "stream_id": 5, "name": "FR| Le Film (2021)", "category_id": "9", "container_extension": "mkv", "rating": "7.4", "added": "1700000000" }]);
         let m = vod_items(&acc, "x", &cats, &vod);
@@ -378,7 +568,12 @@ mod tests {
         assert_eq!(d.cast.len(), 2);
         assert_eq!(d.item.trailer.as_deref(), Some("abcdefgh"));
         assert_eq!(d.age, Some(12));
-        let s = series_items(&acc, "x", &cats, &json!([{ "series_id": 8, "name": "Show", "cast": "D" }]));
+        let s = series_items(
+            &acc,
+            "x",
+            &cats,
+            &json!([{ "series_id": 8, "name": "Show", "cast": "D" }]),
+        );
         let resp = json!({ "seasons": [{ "season_number": 1, "name": "Saison 1" }], "episodes": { "1": [
             { "id": "102", "episode_num": 2, "title": "Deux", "container_extension": "mp4" },
             { "id": "101", "episode_num": "1", "title": "Un", "container_extension": "mp4", "info": { "duration_secs": 1500 } }

@@ -32,7 +32,23 @@ pub fn normalize_name(name: &str) -> String {
         }
     }
     out.split_whitespace()
-        .filter(|w| !matches!(*w, "hd" | "fhd" | "uhd" | "sd" | "4k" | "hevc" | "h265" | "1080p" | "720p" | "480p" | "576p" | "2160p" | "backup"))
+        .filter(|w| {
+            !matches!(
+                *w,
+                "hd" | "fhd"
+                    | "uhd"
+                    | "sd"
+                    | "4k"
+                    | "hevc"
+                    | "h265"
+                    | "1080p"
+                    | "720p"
+                    | "480p"
+                    | "576p"
+                    | "2160p"
+                    | "backup"
+            )
+        })
         .collect::<Vec<_>>()
         .join("")
 }
@@ -49,12 +65,27 @@ pub fn maybe_gunzip(bytes: &[u8]) -> std::io::Result<Vec<u8>> {
     }
 }
 
+/// Compression gzip rapide (cache de la version TV, plafonné à quelques Mo).
+pub fn gzip(bytes: &[u8]) -> Vec<u8> {
+    use std::io::Write;
+    let mut gz = flate2::write::GzEncoder::new(
+        Vec::with_capacity(bytes.len() / 4),
+        flate2::Compression::fast(),
+    );
+    // Écriture en mémoire : ne peut pas échouer.
+    let _ = gz.write_all(bytes);
+    gz.finish().unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
     fn normalizes() {
-        assert_eq!(normalize_name("France 2 HD (1080p) [Geo-blocked]"), "france2");
+        assert_eq!(
+            normalize_name("France 2 HD (1080p) [Geo-blocked]"),
+            "france2"
+        );
         assert_eq!(normalize_name("Télé-Québec"), "telequebec");
         assert_eq!(normalize_name("TF1 FHD"), "tf1");
     }

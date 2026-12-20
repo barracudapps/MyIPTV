@@ -32,18 +32,48 @@ pub fn parse_m3u(text: &str, source_id: &str) -> Result<JsValue, JsValue> {
 }
 
 #[wasm_bindgen(js_name = xtreamApiUrl)]
-pub fn xtream_api_url(server: &str, username: &str, password: &str, action: Option<String>) -> String {
-    XtreamAccount { server, username, password, output: "ts" }.api_url(action.as_deref())
+pub fn xtream_api_url(
+    server: &str,
+    username: &str,
+    password: &str,
+    action: Option<String>,
+) -> String {
+    XtreamAccount {
+        server,
+        username,
+        password,
+        output: "ts",
+    }
+    .api_url(action.as_deref())
 }
 
 #[wasm_bindgen(js_name = xtreamXmltvUrl)]
 pub fn xtream_xmltv_url(server: &str, username: &str, password: &str) -> String {
-    XtreamAccount { server, username, password, output: "ts" }.xmltv_url()
+    XtreamAccount {
+        server,
+        username,
+        password,
+        output: "ts",
+    }
+    .xmltv_url()
 }
 
 #[wasm_bindgen(js_name = xtreamChannels)]
-pub fn xtream_channels(server: &str, username: &str, password: &str, output: &str, source_id: &str, categories: &str, streams: &str) -> Result<JsValue, JsValue> {
-    let acc = XtreamAccount { server, username, password, output };
+pub fn xtream_channels(
+    server: &str,
+    username: &str,
+    password: &str,
+    output: &str,
+    source_id: &str,
+    categories: &str,
+    streams: &str,
+) -> Result<JsValue, JsValue> {
+    let acc = XtreamAccount {
+        server,
+        username,
+        password,
+        output,
+    };
     let cats: serde_json::Value = serde_json::from_str(categories).map_err(err)?;
     let st: serde_json::Value = serde_json::from_str(streams).map_err(err)?;
     to_js(&live_channels(&acc, source_id, &cats, &st))
@@ -64,13 +94,21 @@ pub fn load_epg(bytes: &[u8], channels: JsValue, from: f64, to: f64) -> Result<u
 /// Chaînes que les guides lus par morceaux doivent couvrir (`tvg-id` et noms seulement).
 #[wasm_bindgen(js_name = epgFilter)]
 pub fn epg_filter(ids: Vec<String>, names: Vec<String>, from: f64, to: f64) {
-    EPG_FILTER.with(|f| *f.borrow_mut() = Some(EpgFilter::from_keys(&ids, &names, from as i64, to as i64)));
+    EPG_FILTER.with(|f| {
+        *f.borrow_mut() = Some(EpgFilter::from_keys(&ids, &names, from as i64, to as i64))
+    });
 }
 
 /// Morceau d'un guide (gzip ou non) : décompressé et analysé jusqu'au dernier élément complet.
 #[wasm_bindgen(js_name = epgFeed)]
 pub fn epg_feed(bytes: &[u8]) -> Result<(), JsValue> {
-    let r = EPG_FILTER.with(|f| EPG_STREAM.with(|s| s.borrow_mut().get_or_insert_with(XmltvStream::default).feed(bytes, f.borrow().as_ref())));
+    let r = EPG_FILTER.with(|f| {
+        EPG_STREAM.with(|s| {
+            s.borrow_mut()
+                .get_or_insert_with(XmltvStream::default)
+                .feed(bytes, f.borrow().as_ref())
+        })
+    });
     if r.is_err() {
         EPG_STREAM.with(|s| s.borrow_mut().take());
     }
@@ -80,8 +118,12 @@ pub fn epg_feed(bytes: &[u8]) -> Result<(), JsValue> {
 /// Fin du guide lu par morceaux : fusionné dans le guide en mémoire ; renvoie le nombre de programmes.
 #[wasm_bindgen(js_name = epgEnd)]
 pub fn epg_end() -> Result<usize, JsValue> {
-    let Some(stream) = EPG_STREAM.with(|s| s.borrow_mut().take()) else { return Ok(0) };
-    let parsed = EPG_FILTER.with(|f| stream.finish(f.borrow().as_ref())).map_err(err)?;
+    let Some(stream) = EPG_STREAM.with(|s| s.borrow_mut().take()) else {
+        return Ok(0);
+    };
+    let parsed = EPG_FILTER
+        .with(|f| stream.finish(f.borrow().as_ref()))
+        .map_err(err)?;
     let n = parsed.programmes.values().map(Vec::len).sum();
     EPG.with(|e| e.borrow_mut().merge(parsed));
     Ok(n)
@@ -102,15 +144,62 @@ pub fn clear_epg() {
 #[wasm_bindgen(js_name = programmes)]
 pub fn programmes(channels: JsValue, from: f64, to: f64) -> Result<JsValue, JsValue> {
     let channels: Vec<Channel> = serde_wasm_bindgen::from_value(channels)?;
-    let map: std::collections::HashMap<String, _> =
-        EPG.with(|e| channels.iter().map(|c| (c.id.clone(), e.borrow().for_channel(c, from as i64, to as i64))).collect());
+    let map: std::collections::HashMap<String, _> = EPG.with(|e| {
+        channels
+            .iter()
+            .map(|c| {
+                (
+                    c.id.clone(),
+                    e.borrow().for_channel(c, from as i64, to as i64),
+                )
+            })
+            .collect()
+    });
     to_js(&map)
 }
 
+/// Guide en mémoire restreint à une fenêtre, en JSON compressé (cache de la version TV).
+#[wasm_bindgen(js_name = epgExport)]
+pub fn epg_export(from: f64, to: f64, keep_desc: bool) -> Result<Vec<u8>, JsValue> {
+    let w = EPG.with(|e| e.borrow().window(from as i64, to as i64, keep_desc));
+    Ok(crate::util::gzip(&serde_json::to_vec(&w).map_err(err)?))
+}
+
+/// Recharge un guide exporté par [`epg_export`] (fusionné dans le guide en mémoire).
+#[wasm_bindgen(js_name = epgImport)]
+pub fn epg_import(bytes: &[u8]) -> Result<usize, JsValue> {
+    let raw = crate::util::maybe_gunzip(bytes).map_err(err)?;
+    let epg: Epg = serde_json::from_slice(&raw).map_err(err)?;
+    let n = epg.programmes.values().map(Vec::len).sum();
+    EPG.with(|e| e.borrow_mut().merge(epg));
+    Ok(n)
+}
+
+/// Compression et décompression du cache de la version TV (quota de quelques Mo).
+#[wasm_bindgen(js_name = gzip)]
+pub fn gzip_bytes(bytes: &[u8]) -> Vec<u8> {
+    crate::util::gzip(bytes)
+}
+
+#[wasm_bindgen(js_name = gunzip)]
+pub fn gunzip_bytes(bytes: &[u8]) -> Result<Vec<u8>, JsValue> {
+    crate::util::maybe_gunzip(bytes).map_err(err)
+}
+
 #[wasm_bindgen(js_name = catchupUrl)]
-pub fn catchup_url(channel: JsValue, start: f64, stop: f64, now: f64) -> Result<Option<String>, JsValue> {
+pub fn catchup_url(
+    channel: JsValue,
+    start: f64,
+    stop: f64,
+    now: f64,
+) -> Result<Option<String>, JsValue> {
     let ch: Channel = serde_wasm_bindgen::from_value(channel)?;
-    Ok(crate::catchup::catchup_url(&ch, start as i64, stop as i64, now as i64))
+    Ok(crate::catchup::catchup_url(
+        &ch,
+        start as i64,
+        stop as i64,
+        now as i64,
+    ))
 }
 
 #[wasm_bindgen(js_name = youtubeEmbed)]
@@ -156,8 +245,14 @@ fn handoff_key(code: &str) -> [u8; 32] {
 /// Reprise entre appareils : message chiffré avec le code du foyer (nonce aléatoire fourni par JS).
 #[wasm_bindgen(js_name = handoffSeal)]
 pub fn handoff_seal(code: &str, json: &str, nonce: &[u8]) -> Result<Vec<u8>, JsValue> {
-    let nonce: [u8; 12] = nonce.try_into().map_err(|_| err("nonce de 12 octets attendu"))?;
-    Ok(crate::handoff::seal(&handoff_key(code), json.as_bytes(), nonce))
+    let nonce: [u8; 12] = nonce
+        .try_into()
+        .map_err(|_| err("nonce de 12 octets attendu"))?;
+    Ok(crate::handoff::seal(
+        &handoff_key(code),
+        json.as_bytes(),
+        nonce,
+    ))
 }
 
 #[wasm_bindgen(js_name = handoffReceive)]
@@ -175,7 +270,6 @@ pub fn share_open(code: &str, data: &[u8]) -> Result<String, JsValue> {
     let plain = crate::share::open(code, data).map_err(err)?;
     String::from_utf8(plain).map_err(err)
 }
-
 
 // ------------------------------------------------------------------ Bibliothèque (films, séries…)
 //
@@ -230,6 +324,23 @@ pub fn set_vod(source_id: &str, items: JsValue) -> Result<(), JsValue> {
     Ok(())
 }
 
+/// Comme [`set_vod`], depuis le texte JSON gardé en cache : aucun objet JavaScript à convertir
+/// (1 à 2 s par catalogue sur TV avec le cœur en JavaScript).
+#[wasm_bindgen(js_name = setVodJson)]
+pub fn set_vod_json(source_id: &str, json_text: &str) -> Result<(), JsValue> {
+    let items: Vec<VodItem> = serde_json::from_str(json_text).map_err(err)?;
+    VOD.with(|v| {
+        let mut v = v.borrow_mut();
+        if items.is_empty() {
+            v.0.remove(source_id);
+        } else {
+            v.0.insert(source_id.to_string(), items);
+        }
+        v.2 = true;
+    });
+    Ok(())
+}
+
 #[wasm_bindgen(js_name = vodQuery)]
 pub fn vod_query(query: JsValue) -> Result<JsValue, JsValue> {
     let q: VodQuery = from_js(query)?;
@@ -237,22 +348,48 @@ pub fn vod_query(query: JsValue) -> Result<JsValue, JsValue> {
 }
 
 #[wasm_bindgen(js_name = vodFacets)]
-pub fn vod_facets(kind: Option<String>, prefer_languages: JsValue, include_adult: bool) -> Result<JsValue, JsValue> {
+pub fn vod_facets(
+    kind: Option<String>,
+    prefer_languages: JsValue,
+    include_adult: bool,
+) -> Result<JsValue, JsValue> {
     let kind = kind.as_deref().map(kind_of).transpose()?;
     let prefs: Vec<String> = from_js(prefer_languages)?;
     grouped(|all| to_js(&vod::facets(all, kind, &prefs, include_adult)))
 }
 
 #[wasm_bindgen(js_name = vodSearch)]
-pub fn vod_search(text: &str, field: JsValue, prefer_languages: JsValue, include_adult: bool, per_kind: usize) -> Result<JsValue, JsValue> {
+pub fn vod_search(
+    text: &str,
+    field: JsValue,
+    prefer_languages: JsValue,
+    include_adult: bool,
+    per_kind: usize,
+) -> Result<JsValue, JsValue> {
     let field: SearchField = from_js(field)?;
     let prefs: Vec<String> = from_js(prefer_languages)?;
-    let kinds = [VodKind::Movie, VodKind::Series, VodKind::Show, VodKind::Music, VodKind::Radio, VodKind::Podcast, VodKind::Audiobook];
+    let kinds = [
+        VodKind::Movie,
+        VodKind::Series,
+        VodKind::Show,
+        VodKind::Music,
+        VodKind::Radio,
+        VodKind::Podcast,
+        VodKind::Audiobook,
+    ];
     grouped(|all| {
         let out: std::collections::HashMap<String, vod::VodPage> = kinds
             .into_iter()
             .filter_map(|k| {
-                let q = VodQuery { kind: Some(k), text: Some(text.to_string()), field, prefer_languages: prefs.clone(), include_adult, limit: Some(per_kind), ..Default::default() };
+                let q = VodQuery {
+                    kind: Some(k),
+                    text: Some(text.to_string()),
+                    field,
+                    prefer_languages: prefs.clone(),
+                    include_adult,
+                    limit: Some(per_kind),
+                    ..Default::default()
+                };
                 let page = vod::query(all, &q);
                 let name = serde_json::to_value(k).ok()?.as_str()?.to_string();
                 (page.total > 0).then_some((name, page))
@@ -291,20 +428,38 @@ pub fn vod_enrich(id: &str, detail: JsValue) -> Result<(), JsValue> {
 #[wasm_bindgen(js_name = vodWithPerson)]
 pub fn vod_with_person(name: &str) -> Result<JsValue, JsValue> {
     grouped(|all| {
-        let items: Vec<VodItem> = vod::with_person(all, name).into_iter().map(|i| VodItem { episodes: vec![], ..i.clone() }).collect();
+        let items: Vec<VodItem> = vod::with_person(all, name)
+            .into_iter()
+            .map(|i| VodItem {
+                episodes: vec![],
+                ..i.clone()
+            })
+            .collect();
         to_js(&items)
     })
 }
 
 /// Contenu disponible correspondant à un titre de filmographie (titre, année, identifiant TMDB).
 #[wasm_bindgen(js_name = vodMatchCredit)]
-pub fn vod_match_credit(title: &str, year: Option<u16>, tmdb_id: Option<f64>, kind: &str) -> Result<JsValue, JsValue> {
+pub fn vod_match_credit(
+    title: &str,
+    year: Option<u16>,
+    tmdb_id: Option<f64>,
+    kind: &str,
+) -> Result<JsValue, JsValue> {
     let kind = kind_of(kind)?;
     grouped(|all| {
-        let matched = vod::match_filmography(all, &[(title.to_string(), year, tmdb_id.map(|t| t as u64))]);
-        let hit = matched.iter().find(|i| i.kind == Some(kind) || kind == VodKind::Movie).or(matched.first());
+        let matched =
+            vod::match_filmography(all, &[(title.to_string(), year, tmdb_id.map(|t| t as u64))]);
+        let hit = matched
+            .iter()
+            .find(|i| i.kind == Some(kind) || kind == VodKind::Movie)
+            .or(matched.first());
         match hit {
-            Some(i) => to_js(&VodItem { episodes: vec![], ..(*i).clone() }),
+            Some(i) => to_js(&VodItem {
+                episodes: vec![],
+                ..(*i).clone()
+            }),
             None => Ok(JsValue::NULL),
         }
     })
@@ -318,11 +473,32 @@ pub fn m3u_vod(text: &str, source_id: &str) -> Result<JsValue, JsValue> {
 }
 
 #[wasm_bindgen(js_name = xtreamVodItems)]
-pub fn xtream_vod_items(server: &str, username: &str, password: &str, output: &str, source_id: &str, vod_categories: &str, vod_streams: &str, series_categories: &str, series: &str) -> Result<JsValue, JsValue> {
-    let acc = XtreamAccount { server, username, password, output };
+pub fn xtream_vod_items(
+    server: &str,
+    username: &str,
+    password: &str,
+    output: &str,
+    source_id: &str,
+    vod_categories: &str,
+    vod_streams: &str,
+    series_categories: &str,
+    series: &str,
+) -> Result<JsValue, JsValue> {
+    let acc = XtreamAccount {
+        server,
+        username,
+        password,
+        output,
+    };
     let parse = |t: &str| serde_json::from_str::<serde_json::Value>(t).unwrap_or_default();
-    let mut items = crate::xtream::vod_items(&acc, source_id, &parse(vod_categories), &parse(vod_streams));
-    items.extend(crate::xtream::series_items(&acc, source_id, &parse(series_categories), &parse(series)));
+    let mut items =
+        crate::xtream::vod_items(&acc, source_id, &parse(vod_categories), &parse(vod_streams));
+    items.extend(crate::xtream::series_items(
+        &acc,
+        source_id,
+        &parse(series_categories),
+        &parse(series),
+    ));
     to_js(&items)
 }
 
@@ -332,7 +508,12 @@ pub fn archive_search_url(collection: &str, mediatype: &str, rows: usize) -> Str
 }
 
 #[wasm_bindgen(js_name = archiveItems)]
-pub fn archive_items(json_text: &str, kind: &str, source_id: &str, group_shows: bool) -> Result<JsValue, JsValue> {
+pub fn archive_items(
+    json_text: &str,
+    kind: &str,
+    source_id: &str,
+    group_shows: bool,
+) -> Result<JsValue, JsValue> {
     let kind = kind_of(kind)?;
     let mut items = cat::archive_items(&json(json_text)?, kind, source_id);
     if group_shows && kind == VodKind::Show {
@@ -374,7 +555,11 @@ pub fn podcast_lookup_url(ids: JsValue, country: &str) -> Result<String, JsValue
 
 #[wasm_bindgen(js_name = podcastItems)]
 pub fn podcast_items(json_text: &str, source_id: &str, country: &str) -> Result<JsValue, JsValue> {
-    to_js(&cat::podcast_items(&json(json_text)?, source_id, crate::lang::lang_from_country(country)))
+    to_js(&cat::podcast_items(
+        &json(json_text)?,
+        source_id,
+        crate::lang::lang_from_country(country),
+    ))
 }
 
 #[wasm_bindgen(js_name = jellyfinItemsUrl)]
@@ -388,8 +573,18 @@ pub fn jellyfin_auth_header(token: Option<String>) -> String {
 }
 
 #[wasm_bindgen(js_name = jellyfinItems)]
-pub fn jellyfin_items(json_text: &str, source_id: &str, server: &str, token: &str) -> Result<JsValue, JsValue> {
-    to_js(&crate::jellyfin::items(&json(json_text)?, source_id, server, token))
+pub fn jellyfin_items(
+    json_text: &str,
+    source_id: &str,
+    server: &str,
+    token: &str,
+) -> Result<JsValue, JsValue> {
+    to_js(&crate::jellyfin::items(
+        &json(json_text)?,
+        source_id,
+        server,
+        token,
+    ))
 }
 
 // Fiches détaillées.
@@ -400,15 +595,28 @@ pub fn detail_plan(item: JsValue, jellyfin_user: Option<String>) -> Result<JsVal
     use crate::vod::VodRef;
     let item: VodItem = from_js(item)?;
     let plan = match &item.source_ref {
-        VodRef::Xtream { server, username, password, id, .. } => {
-            let acc = XtreamAccount { server, username, password, output: "ts" };
+        VodRef::Xtream {
+            server,
+            username,
+            password,
+            id,
+            ..
+        } => {
+            let acc = XtreamAccount {
+                server,
+                username,
+                password,
+                output: "ts",
+            };
             if item.kind == Some(VodKind::Series) {
                 serde_json::json!({ "kind": "xtream-series", "url": format!("{}&series_id={id}", acc.api_url(Some("get_series_info"))) })
             } else {
                 serde_json::json!({ "kind": "xtream-movie", "url": format!("{}&vod_id={id}", acc.api_url(Some("get_vod_info"))) })
             }
         }
-        VodRef::Archive { identifier } => serde_json::json!({ "kind": "archive", "url": format!("https://archive.org/metadata/{identifier}") }),
+        VodRef::Archive { identifier } => {
+            serde_json::json!({ "kind": "archive", "url": format!("https://archive.org/metadata/{identifier}") })
+        }
         VodRef::Jellyfin { server, id, .. } => match jellyfin_user {
             Some(u) => serde_json::json!({
                 "kind": "jellyfin",
@@ -427,21 +635,65 @@ pub fn detail_plan(item: JsValue, jellyfin_user: Option<String>) -> Result<JsVal
 
 /// Assemble la fiche à partir des réponses téléchargées selon `detailPlan`.
 #[wasm_bindgen(js_name = detailBuild)]
-pub fn detail_build(item: JsValue, body: Option<String>, episodes_body: Option<String>, rss: Option<Vec<u8>>) -> Result<JsValue, JsValue> {
+pub fn detail_build(
+    item: JsValue,
+    body: Option<String>,
+    episodes_body: Option<String>,
+    rss: Option<Vec<u8>>,
+) -> Result<JsValue, JsValue> {
     use crate::vod::{Person, Season, VodRef};
     let item: VodItem = from_js(item)?;
     let kind = item.kind;
     let mut d = VodDetail {
-        cast: item.cast.iter().map(|n| Person { name: n.clone(), ..Default::default() }).collect(),
-        crew: item.directors.iter().map(|n| Person { name: n.clone(), role: Some(if kind == Some(VodKind::Audiobook) { "Auteur" } else { "Réalisation" }.into()), ..Default::default() }).collect(),
+        cast: item
+            .cast
+            .iter()
+            .map(|n| Person {
+                name: n.clone(),
+                ..Default::default()
+            })
+            .collect(),
+        crew: item
+            .directors
+            .iter()
+            .map(|n| Person {
+                name: n.clone(),
+                role: Some(
+                    if kind == Some(VodKind::Audiobook) {
+                        "Auteur"
+                    } else {
+                        "Réalisation"
+                    }
+                    .into(),
+                ),
+                ..Default::default()
+            })
+            .collect(),
         item: item.clone(),
         ..Default::default()
     };
     let parsed = body.as_deref().map(json).transpose()?;
     match (&item.source_ref, parsed) {
-        (VodRef::Xtream { server, username, password, .. }, Some(j)) => {
-            let acc = XtreamAccount { server, username, password, output: "ts" };
-            d = if kind == Some(VodKind::Series) { crate::xtream::series_detail(&acc, item.clone(), &j) } else { crate::xtream::movie_detail(item.clone(), &j) };
+        (
+            VodRef::Xtream {
+                server,
+                username,
+                password,
+                ..
+            },
+            Some(j),
+        ) => {
+            let acc = XtreamAccount {
+                server,
+                username,
+                password,
+                output: "ts",
+            };
+            d = if kind == Some(VodKind::Series) {
+                crate::xtream::series_detail(&acc, item.clone(), &j)
+            } else {
+                crate::xtream::movie_detail(item.clone(), &j)
+            };
         }
         (VodRef::Archive { .. }, Some(meta)) => {
             let video = matches!(kind, Some(VodKind::Movie) | Some(VodKind::Show));
@@ -450,11 +702,21 @@ pub fn detail_build(item: JsValue, body: Option<String>, episodes_body: Option<S
                 d.item.url = files.first().map(|f| f.url.clone());
                 d.item.duration = d.item.duration.or(files.first().and_then(|f| f.duration));
                 if d.item.url.is_none() {
-                    return Err(JsValue::from_str("Aucune version lisible de ce contenu n'est disponible."));
+                    return Err(JsValue::from_str(
+                        "Aucune version lisible de ce contenu n'est disponible.",
+                    ));
                 }
             } else {
-                let label = if kind == Some(VodKind::Audiobook) { "Chapitres" } else { "Pistes" };
-                d.seasons = vec![Season { number: 1, name: label.into(), episodes: files }];
+                let label = if kind == Some(VodKind::Audiobook) {
+                    "Chapitres"
+                } else {
+                    "Pistes"
+                };
+                d.seasons = vec![Season {
+                    number: 1,
+                    name: label.into(),
+                    episodes: files,
+                }];
             }
         }
         (VodRef::Jellyfin { server, token, .. }, Some(full)) => {
@@ -466,13 +728,27 @@ pub fn detail_build(item: JsValue, body: Option<String>, episodes_body: Option<S
     if let Some(bytes) = rss {
         let (episodes, desc) = cat::rss_episodes(&bytes, &item.id);
         d.item.plot = d.item.plot.or(desc);
-        d.seasons = vec![Season { number: 1, name: "Épisodes".into(), episodes }];
-    } else if kind == Some(VodKind::Series) && d.seasons.is_empty() && matches!(item.source_ref, VodRef::None) {
+        d.seasons = vec![Season {
+            number: 1,
+            name: "Épisodes".into(),
+            episodes,
+        }];
+    } else if kind == Some(VodKind::Series)
+        && d.seasons.is_empty()
+        && matches!(item.source_ref, VodRef::None)
+    {
         let mut by: std::collections::BTreeMap<u32, Vec<_>> = Default::default();
         for e in &item.episodes {
             by.entry(e.season).or_default().push(e.clone());
         }
-        d.seasons = by.into_iter().map(|(n, episodes)| Season { number: n, name: format!("Saison {n}"), episodes }).collect();
+        d.seasons = by
+            .into_iter()
+            .map(|(n, episodes)| Season {
+                number: n,
+                name: format!("Saison {n}"),
+                episodes,
+            })
+            .collect();
     }
     to_js(&d)
 }
@@ -485,8 +761,20 @@ pub fn tmdb_is_bearer(key: &str) -> bool {
 }
 
 #[wasm_bindgen(js_name = tmdbSearchUrl)]
-pub fn tmdb_search_url(kind: &str, title: &str, year: Option<u16>, key: &str, lang: &str) -> Result<String, JsValue> {
-    Ok(crate::tmdb::search_url(Some(kind_of(kind)?), title, year, key, lang))
+pub fn tmdb_search_url(
+    kind: &str,
+    title: &str,
+    year: Option<u16>,
+    key: &str,
+    lang: &str,
+) -> Result<String, JsValue> {
+    Ok(crate::tmdb::search_url(
+        Some(kind_of(kind)?),
+        title,
+        year,
+        key,
+        lang,
+    ))
 }
 
 #[wasm_bindgen(js_name = tmdbPick)]
@@ -496,7 +784,12 @@ pub fn tmdb_pick(json_text: &str, title: &str) -> Result<Option<f64>, JsValue> {
 
 #[wasm_bindgen(js_name = tmdbDetailsUrl)]
 pub fn tmdb_details_url(kind: &str, id: f64, key: &str, lang: &str) -> Result<String, JsValue> {
-    Ok(crate::tmdb::details_url(Some(kind_of(kind)?), id as u64, key, lang))
+    Ok(crate::tmdb::details_url(
+        Some(kind_of(kind)?),
+        id as u64,
+        key,
+        lang,
+    ))
 }
 
 #[wasm_bindgen(js_name = tmdbApply)]

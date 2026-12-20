@@ -45,9 +45,19 @@ pub struct Channel {
 pub enum Catchup {
     /// Modèle d'URL M3U (`catchup-source`) avec variables `{utc}`, `${start}`, etc.
     /// `append` = vrai si le modèle s'ajoute à l'URL du flux (catchup="append").
-    Template { template: String, append: bool, days: u32 },
+    Template {
+        template: String,
+        append: bool,
+        days: u32,
+    },
     /// Archive Xtream Codes (`tv_archive=1`).
-    Xtream { server: String, username: String, password: String, stream_id: u64, days: u32 },
+    Xtream {
+        server: String,
+        username: String,
+        password: String,
+        stream_id: u64,
+        days: u32,
+    },
     /// Style Flussonic : `<base>/index-<start>-<duration>.m3u8` ou `archive-...`.
     Flussonic { days: u32 },
 }
@@ -89,19 +99,48 @@ pub struct Programme {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum SourceKind {
-    M3uUrl { url: String },
-    M3uText { content: String },
-    Xtream { server: String, username: String, password: String, #[serde(default)] output: Option<String> },
+    M3uUrl {
+        url: String,
+    },
+    M3uText {
+        content: String,
+    },
+    Xtream {
+        server: String,
+        username: String,
+        password: String,
+        #[serde(default)]
+        output: Option<String>,
+    },
     /// Collection Internet Archive (domaine public / licences libres).
-    Archive { collection: String, mediatype: String, content: crate::vod::VodKind, #[serde(default = "default_rows")] rows: usize },
+    Archive {
+        collection: String,
+        mediatype: String,
+        content: crate::vod::VodKind,
+        #[serde(default = "default_rows")]
+        rows: usize,
+    },
     /// Annuaire Radio Browser, filtré par pays.
-    RadioBrowser { #[serde(default)] countries: Vec<String> },
+    RadioBrowser {
+        #[serde(default)]
+        countries: Vec<String>,
+    },
     /// Classement Apple Podcasts des pays donnés.
-    Podcasts { #[serde(default)] countries: Vec<String> },
+    Podcasts {
+        #[serde(default)]
+        countries: Vec<String>,
+    },
     /// Livres audio LibriVox dans les langues données.
-    Librivox { #[serde(default)] languages: Vec<String> },
+    Librivox {
+        #[serde(default)]
+        languages: Vec<String>,
+    },
     /// Serveur multimédia personnel Jellyfin ou Emby (jeton obtenu à la connexion).
-    Jellyfin { server: String, user_id: String, token: String },
+    Jellyfin {
+        server: String,
+        user_id: String,
+        token: String,
+    },
 }
 
 fn default_rows() -> usize {

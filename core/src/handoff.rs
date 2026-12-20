@@ -30,7 +30,11 @@ pub fn household_tag(code: &str) -> String {
 pub fn seal(key: &[u8; 32], plain: &[u8], nonce: [u8; 12]) -> Vec<u8> {
     let cipher = Aes256Gcm::new(key.into());
     let mut out = nonce.to_vec();
-    out.extend(cipher.encrypt(Nonce::from_slice(&nonce), plain).expect("chiffrement AES-GCM"));
+    out.extend(
+        cipher
+            .encrypt(Nonce::from_slice(&nonce), plain)
+            .expect("chiffrement AES-GCM"),
+    );
     out
 }
 
@@ -38,7 +42,9 @@ pub fn open(key: &[u8; 32], data: &[u8]) -> Result<Vec<u8>, String> {
     if data.len() < 12 + 16 {
         return Err("message illisible".into());
     }
-    Aes256Gcm::new(key.into()).decrypt(Nonce::from_slice(&data[..12]), &data[12..]).map_err(|_| "code du foyer différent".to_string())
+    Aes256Gcm::new(key.into())
+        .decrypt(Nonce::from_slice(&data[..12]), &data[12..])
+        .map_err(|_| "code du foyer différent".to_string())
 }
 
 /// Ce qui est transmis : de quoi retrouver le contenu dans les sources de l'appareil qui
@@ -82,10 +88,25 @@ mod tests {
     #[test]
     fn round_trip_freshness_and_wrong_code() {
         let key = household_key("ABCD-EFGH");
-        let h = Handoff { kind: "vod".into(), from: "Salon".into(), at: 1000, ids: vec!["s:m1".into()], name: Some("Film".into()), tvg_id: None, episode_id: None, position: Some(61.5) };
+        let h = Handoff {
+            kind: "vod".into(),
+            from: "Salon".into(),
+            at: 1000,
+            ids: vec!["s:m1".into()],
+            name: Some("Film".into()),
+            tvg_id: None,
+            episode_id: None,
+            position: Some(61.5),
+        };
         let sealed = seal(&key, &serde_json::to_vec(&h).unwrap(), [3; 12]);
-        assert_eq!(receive(&household_key("abcd efgh"), &sealed, 1100).unwrap(), h);
-        assert!(receive(&key, &sealed, 1000 + MAX_SKEW + 1).is_err(), "rejeu refusé");
+        assert_eq!(
+            receive(&household_key("abcd efgh"), &sealed, 1100).unwrap(),
+            h
+        );
+        assert!(
+            receive(&key, &sealed, 1000 + MAX_SKEW + 1).is_err(),
+            "rejeu refusé"
+        );
         assert!(receive(&household_key("ABCD-EFGJ"), &sealed, 1000).is_err());
         assert_eq!(household_tag("abcd-efgh"), household_tag("ABCD EFGH"));
         assert_eq!(household_tag("ABCD-EFGH").len(), 12);

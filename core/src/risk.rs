@@ -9,14 +9,63 @@ use crate::model::Channel;
 
 /// Marques de chaînes ou services exclusivement payants dans la plupart des pays.
 const PREMIUM: &[&str] = &[
-    "bein", "canal+", "canal plus", "canalplus", "sky sport", "sky cinema", "sky atlantic", "dazn", "rmc sport",
-    "hbo", "netflix", "disney+", "disney plus", "prime video", "amazon prime", "apple tv+", "paramount+", "ocs ",
-    "showtime", "starz", "cinemax", "espn+", "movistar", "ziggo sport", "sport tv", "supersport", "osn ", "tnt sports",
-    "bt sport", "eleven sports", "eurosport 2", "premier sports", "nfl game pass", "nba league pass", "ufc fight pass",
-    "ppv", "pay per view", "golf+", "ciné+", "cine+", "multisports", "foot+", "infosport+",
+    "bein",
+    "canal+",
+    "canal plus",
+    "canalplus",
+    "sky sport",
+    "sky cinema",
+    "sky atlantic",
+    "dazn",
+    "rmc sport",
+    "hbo",
+    "netflix",
+    "disney+",
+    "disney plus",
+    "prime video",
+    "amazon prime",
+    "apple tv+",
+    "paramount+",
+    "ocs ",
+    "showtime",
+    "starz",
+    "cinemax",
+    "espn+",
+    "movistar",
+    "ziggo sport",
+    "sport tv",
+    "supersport",
+    "osn ",
+    "tnt sports",
+    "bt sport",
+    "eleven sports",
+    "eurosport 2",
+    "premier sports",
+    "nfl game pass",
+    "nba league pass",
+    "ufc fight pass",
+    "ppv",
+    "pay per view",
+    "golf+",
+    "ciné+",
+    "cine+",
+    "multisports",
+    "foot+",
+    "infosport+",
 ];
 
-const VOD_GROUP_HINTS: &[&str] = &["vod", "films", "movies", "séries", "series", "box office", "netflix", "cinéma", "cinema", "24/7"];
+const VOD_GROUP_HINTS: &[&str] = &[
+    "vod",
+    "films",
+    "movies",
+    "séries",
+    "series",
+    "box office",
+    "netflix",
+    "cinéma",
+    "cinema",
+    "24/7",
+];
 
 #[derive(Debug, Serialize, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "lowercase")]
@@ -42,9 +91,19 @@ pub struct RiskReport {
 
 fn is_reseller_url(url: &str) -> bool {
     // Schéma Xtream dans une M3U : /live/<user>/<pass>/<id>.ts, /movie/..., /series/...
-    let path = url.split("://").nth(1).and_then(|r| r.split_once('/')).map(|(_, p)| p).unwrap_or("");
+    let path = url
+        .split("://")
+        .nth(1)
+        .and_then(|r| r.split_once('/'))
+        .map(|(_, p)| p)
+        .unwrap_or("");
     let parts: Vec<&str> = path.split('/').collect();
-    parts.len() == 4 && matches!(parts[0], "live" | "movie" | "series") && parts[3].split('.').next().is_some_and(|id| id.chars().all(|c| c.is_ascii_digit()))
+    parts.len() == 4
+        && matches!(parts[0], "live" | "movie" | "series")
+        && parts[3]
+            .split('.')
+            .next()
+            .is_some_and(|id| id.chars().all(|c| c.is_ascii_digit()))
 }
 
 pub fn analyze(channels: &[Channel]) -> RiskReport {
@@ -53,10 +112,17 @@ pub fn analyze(channels: &[Channel]) -> RiskReport {
     let mut reseller = 0;
     let mut examples = Vec::new();
     for c in channels {
-        let hay = format!(" {} | {} ", c.name.to_lowercase(), c.group.as_deref().unwrap_or("").to_lowercase());
+        let hay = format!(
+            " {} | {} ",
+            c.name.to_lowercase(),
+            c.group.as_deref().unwrap_or("").to_lowercase()
+        );
         let is_premium = PREMIUM.iter().any(|k| hay.contains(k));
         let url_l = c.url.to_lowercase();
-        let is_vod = url_l.contains("/movie/") || url_l.contains("/series/") || url_l.ends_with(".mkv") || url_l.ends_with(".mp4")
+        let is_vod = url_l.contains("/movie/")
+            || url_l.contains("/series/")
+            || url_l.ends_with(".mkv")
+            || url_l.ends_with(".mp4")
             || c.group.as_deref().is_some_and(|g| {
                 let g = g.to_lowercase();
                 VOD_GROUP_HINTS.iter().any(|h| g.contains(h))
@@ -94,7 +160,15 @@ pub fn analyze(channels: &[Channel]) -> RiskReport {
         RiskLevel::Low
     };
 
-    RiskReport { level, premium_count: premium, vod_count: vod, reseller_url_count: reseller, total: channels.len(), examples, reasons }
+    RiskReport {
+        level,
+        premium_count: premium,
+        vod_count: vod,
+        reseller_url_count: reseller,
+        total: channels.len(),
+        examples,
+        reasons,
+    }
 }
 
 #[cfg(test)]
@@ -102,12 +176,20 @@ mod tests {
     use super::*;
 
     fn c(name: &str, group: &str, url: &str) -> Channel {
-        Channel { name: name.into(), group: Some(group.into()), url: url.into(), ..Default::default() }
+        Channel {
+            name: name.into(),
+            group: Some(group.into()),
+            url: url.into(),
+            ..Default::default()
+        }
     }
 
     #[test]
     fn free_list_is_low() {
-        let list = vec![c("France 24", "News", "https://a/f24.m3u8"), c("Arte", "Culture", "https://a/arte.m3u8")];
+        let list = vec![
+            c("France 24", "News", "https://a/f24.m3u8"),
+            c("Arte", "Culture", "https://a/arte.m3u8"),
+        ];
         assert_eq!(analyze(&list).level, RiskLevel::Low);
     }
 
@@ -115,7 +197,11 @@ mod tests {
     fn premium_reseller_list_is_high() {
         let mut list = Vec::new();
         for i in 0..12 {
-            list.push(c(&format!("FR| BEIN SPORTS {i} FHD"), "SPORTS", &format!("http://h:8080/live/u/p/{i}.ts")));
+            list.push(c(
+                &format!("FR| BEIN SPORTS {i} FHD"),
+                "SPORTS",
+                &format!("http://h:8080/live/u/p/{i}.ts"),
+            ));
         }
         let r = analyze(&list);
         assert_eq!(r.level, RiskLevel::High);
