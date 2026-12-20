@@ -1,3 +1,4 @@
+import { isTvDevice } from "../lib/compat";
 import { visibleInterval } from "../lib/visible";
 import { useEffect, useMemo, useState } from "react";
 import { useActiveProfile, useSettings } from "../store/settings";
@@ -280,7 +281,9 @@ export function FunLayer() {
     document.documentElement.classList.toggle("disco", disco);
   }, [disco]);
 
-  const deco = useMemo(() => (f.seasonal ? season() : null), [f.seasonal]);
+  // TV : pas de décor animé en continu (18 flocons repeints à chaque image prenaient plus de la
+  // moitié du temps du processeur d'une TV de 2018 et retardaient chaque touche).
+  const deco = useMemo(() => (f.seasonal && !isTvDevice ? season() : null), [f.seasonal]);
 
   return (
     <div className="fun-layer" aria-hidden="true">
