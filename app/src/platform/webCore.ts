@@ -650,7 +650,8 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
       // si la place manque (les sources passent avant le guide).
       if (programmes) {
         try {
-          let data = w.epgExport(from, to, true);
+          // TV : rangé sans les résumés (la place y est comptée) ; ils reviennent à l'actualisation.
+          let data = w.epgExport(from, to, !env.tv);
           if (data.byteLength > GUIDE_MAX_BYTES) data = w.epgExport(from, to, false);
           const entry: GuideEntry = { urls: list, prints, at: Date.now(), from, to, programmes, data };
           if (data.byteLength <= 2 * GUIDE_MAX_BYTES && storedTotal() + data.byteLength <= budget && (await putGuide(entry))) restored = entry;
