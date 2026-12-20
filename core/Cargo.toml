@@ -1,6 +1,6 @@
 [package]
 name = "iptv-core"
-version = "0.8.1"
+version = "0.9.0"
 edition = "2021"
 description = "Parsers et modèles IPTV (M3U, XMLTV, Xtream, catch-up) partagés entre l'app native et la version web/TV"
 

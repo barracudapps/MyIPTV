@@ -4,6 +4,22 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), ver
 
 ## [Non publié]
 
+## [0.9.0] - 2026-12-20
+
+### Amélioré
+- TV Samsung 2018 avec plus d'un millier de sources : la télécommande répond tout de suite, même pendant le chargement des listes et du guide. Une touche s'affiche en 20 à 70 ms le plus souvent, et rarement au-delà de 0,8 s (plus de 10 s auparavant). Le travail lourd (téléchargements, analyse des listes, des catalogues et du guide, cache) se fait désormais à part, sans jamais occuper l'écran.
+- Guide des programmes lu en 1 à 2 minutes en arrière-plan au lieu de plus de 7 minutes, et rempli guide par guide au premier chargement. Sur TV, seules les heures utiles (de 2 h avant à 24 h après) sont gardées. Quand il reste de la place, le guide est gardé sur l'appareil et réaffiché dès le lancement ; il n'est relu que si un guide a changé.
+- Ordre de chargement : films et séries d'abord, puis les chaînes, et le guide en tout dernier. Au lancement suivant, chaînes et films reviennent depuis le cache en une quinzaine de secondes sur TV.
+- Cache compressé (quatre à six fois plus petit) pour tenir dans les quelques Mo permis aux applications d'une TV. Les sous-listes iptv-org qui ne font que répéter l'index sont actualisées chaque semaine sur TV.
+
+### Corrigé
+- Tous les films Internet Archive s'affichent aussi sur TV (3 000 au lieu de 800).
+- Sur TV, le clavier virtuel ne s'ouvre plus tout seul : un champ de saisie atteint aux flèches ne s'ouvre qu'avec OK, et Retour, « Terminé » ou les flèches haut et bas en sortent. Recherche, réglages, profils, sources et partage.
+- TV : plus de neige saisonnière animée, qui ralentissait chaque touche.
+
+### Ajouté
+- Réglages › Stockage : place occupée par le cache, et « Vider le cache » avec confirmation. La configuration, les sources, les profils, les favoris et la progression de lecture ne sont jamais effacés.
+
 ## [0.8.1] - 2026-12-20
 
 ### Corrigé
