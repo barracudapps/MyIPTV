@@ -74,6 +74,30 @@ interface LoadedSource {
   fetchedAt: number;
   hash?: string;
   error?: string;
+  /** Mémo de l'assemblage (publish) : chaînes retenues et alias, refaits seulement si besoin. */
+  own?: { unverified: boolean; list: Channel[] };
+  alias?: { version: number; pairs: [string, string][]; count: number };
+}
+
+/** Change à chaque modification des listes iptv-org fournisseuses : les alias sont à refaire. */
+let ownersVersion = 0;
+
+/** Flux servi depuis une adresse IP brute (`http://1.2.3.4:8080/…`), sans expression régulière. */
+function rawIpUrl(url: string): boolean {
+  const start = url.startsWith("http://") ? 7 : url.startsWith("https://") ? 8 : -1;
+  if (start < 0) return false;
+  let dots = 0;
+  let digits = 0;
+  for (let i = start; i < url.length; i++) {
+    const c = url.charCodeAt(i);
+    if (c >= 48 && c <= 57) {
+      if (++digits > 3) return false;
+    } else if (c === 46) {
+      if (!digits || ++dots > 3) return false;
+      digits = 0;
+    } else return (c === 58 || c === 47) && dots === 3 && digits > 0;
+  }
+  return false;
 }
 const loaded = new Map<string, LoadedSource>();
 /**
@@ -107,11 +131,13 @@ const iptvSub = (s: Source) => s.kind === "m3uUrl" && isIptvOrgSubList(s.url);
 
 /** Enregistre les chaînes d'une liste iptv-org comme fournisseuses de leurs adresses. */
 function claim(r: LoadedSource) {
+  ownersVersion++;
   for (const c of r.channels) if (!owners.has(c.url)) owners.set(c.url, c);
 }
 
 /** Oublie les adresses fournies par une source (retirée, désactivée ou rechargée). */
 function release(r: LoadedSource | undefined) {
+  if (r) ownersVersion++;
   if (r) for (const c of r.channels) if (owners.get(c.url) === c) owners.delete(c.url);
 }
 
@@ -135,17 +161,33 @@ function publish(set: (fn: (s: LibraryState) => Partial<LibraryState>) => void, 
     if (!r) continue;
     if (r.error) errors[s.id] = r.error;
     // Listes intégrées : un flux servi depuis une adresse IP brute est le plus souvent un relais
-    // non officiel d'une chaîne ; écarté sauf choix contraire de l'utilisateur.
-    const own = !s.builtin || includeUnverified ? r.channels : r.channels.filter((c) => !/^https?:\/\/\d{1,3}(\.\d{1,3}){3}[:/]/.test(c.url));
+    // non officiel d'une chaîne ; écarté sauf choix contraire de l'utilisateur. Résultat gardé
+    // par source : des milliers de chaînes à refiltrer à chaque affichage coûtaient sur TV.
+    const unverified = !s.builtin || !!includeUnverified;
+    let own: Channel[];
+    if (!loaded.has(s.id)) own = unverified ? r.channels : r.channels.filter((c) => !rawIpUrl(c.url));
+    else {
+      const e = r as LoadedSource;
+      const memo = e.own && e.own.unverified === unverified ? e.own : { unverified, list: unverified ? e.channels : e.channels.filter((c) => !rawIpUrl(c.url)) };
+      e.own = memo;
+      own = memo.list;
+    }
     for (const c of own) all.push(c);
     let count = own.length;
     // Chaîne fournie par une autre liste : son identifiant dans cette liste (favoris, listes
     // parentales enregistrés avec) reste reconnu. Même clé, seul le préfixe de la source change.
-    for (const url of r.shared) {
-      const o = owners.get(url);
-      if (!o) continue;
-      count++;
-      aliases.push([`${s.id}:${o.id.slice(o.id.indexOf(":") + 1)}`, o.id]);
+    if (r.shared.length) {
+      const e = r as LoadedSource;
+      if (!e.alias || e.alias.version !== ownersVersion) {
+        const pairs: [string, string][] = [];
+        for (const url of r.shared) {
+          const o = owners.get(url);
+          if (o) pairs.push([`${s.id}:${o.id.slice(o.id.indexOf(":") + 1)}`, o.id]);
+        }
+        e.alias = { version: ownersVersion, pairs, count: pairs.length };
+      }
+      count += e.alias.count;
+      for (const p of e.alias.pairs) aliases.push(p);
     }
     sourceCounts[s.id] = count;
     for (const u of r.epgUrls) epgUrls.push(u);
@@ -209,7 +251,7 @@ export const useLibrary = create<LibraryState>()((set, get) => ({
       const got: CachedLoad[] = [];
       await backend
         .cacheLoad(
-          sources.filter((s) => !loaded.has(s.id)).map((s) => ({ id: s.id, signature: sourceSignature(s), iptvOrg: iptvOrg(s) })),
+          sources.filter((s) => !loaded.has(s.id)).map((s) => ({ id: s.id, signature: sourceSignature(s), iptvOrg: iptvOrg(s), kind: s.kind })),
           all_sources.map((s) => s.id),
           (c) => got.push(c),
         )

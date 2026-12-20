@@ -10,18 +10,33 @@ export function contentHash(text: string): string {
   return `${(h >>> 0).toString(16)}-${text.length}`;
 }
 
-/** Adresse comparable : casse de l'hôte, port par défaut, barre finale et ordre des paramètres ignorés. */
+const memo = new Map<string, string>();
+
+/**
+ * Adresse comparable : casse du protocole et de l'hôte, port par défaut, fragment, barre finale
+ * et ordre des paramètres ignorés. Sans `URL` : sur TV (Chromium 56), le polyfill de `URL`
+ * remplace l'objet natif et normaliser 1 100 sources à chaque lancement prenait près d'une seconde.
+ */
 export function normalizeUrl(raw: string): string {
-  const text = raw.trim();
-  try {
-    const u = new URL(text);
-    u.hash = "";
-    u.searchParams.sort();
-    const path = u.pathname.replace(/\/+$/, "") || "/";
-    return `${u.protocol}//${u.host.toLowerCase()}${path}${u.search}`;
-  } catch {
-    return text.replace(/\/+$/, "");
-  }
+  const hit = memo.get(raw);
+  if (hit !== undefined) return hit;
+  const out = normalize(raw.trim());
+  if (memo.size > 5000) memo.clear();
+  memo.set(raw, out);
+  return out;
+}
+
+function normalize(text: string): string {
+  const m = /^([a-z][a-z0-9+.-]*):\/\/([^/?#]*)([^?#]*)(\?[^#]*)?/i.exec(text);
+  if (!m) return text.replace(/\/+$/, "");
+  const scheme = m[1].toLowerCase();
+  let host = m[2].toLowerCase();
+  if ((scheme === "http" && host.endsWith(":80")) || (scheme === "https" && host.endsWith(":443"))) host = host.slice(0, host.lastIndexOf(":"));
+  const path = m[3].replace(/\/+$/, "") || "/";
+  const params = (m[4] ?? "").slice(1).split("&").filter(Boolean);
+  // Tri stable par nom, comme URLSearchParams.sort().
+  const sorted = params.map((p, i) => [p.split("=")[0], i, p] as const).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] - b[1]));
+  return `${scheme}://${host}${path}${sorted.length ? "?" + sorted.map((x) => x[2]).join("&") : ""}`;
 }
 
 /**

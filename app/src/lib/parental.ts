@@ -143,9 +143,19 @@ export function channelAccess(p: Profile, ch: Channel, adult: AdultContext): Acc
 export const ADULT_GROUP = "__adult__";
 
 /** Groupes d'affichage d'une chaîne : la catégorie « Adultes » remplace ceux d'une chaîne adulte. */
+const ADULT_GROUPS = [ADULT_GROUP];
+/** Groupes déjà découpés, par libellé (quelques centaines de libellés pour des milliers de chaînes). */
+const groupsMemo = new Map<string, string[]>();
 export function channelGroups(ch: Channel): string[] {
-  if (ch.adult) return [ADULT_GROUP];
-  return (ch.group ?? "Sans catégorie").split(";").map((g) => g.trim()).filter(Boolean);
+  if (ch.adult) return ADULT_GROUPS;
+  const g = ch.group ?? "Sans catégorie";
+  let out = groupsMemo.get(g);
+  if (!out) {
+    out = g.split(";").map((x) => x.trim()).filter(Boolean);
+    if (groupsMemo.size > 20000) groupsMemo.clear();
+    groupsMemo.set(g, out);
+  }
+  return out;
 }
 
 /** Contenus adultes autorisés pour ce profil (catégorie « Adultes » proposée, encore verrouillée ou non). */

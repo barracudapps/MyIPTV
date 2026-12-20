@@ -112,8 +112,15 @@ export function groupChannels(list: Channel[]): Channel[] {
 }
 
 /** Nom affiché : sans la mention de qualité quand plusieurs copies sont regroupées. */
+const displayMemo = new Map<string, string>();
 export function displayName(ch: Channel): string {
   if (!ch.variants?.length) return ch.name;
-  const clean = ch.name.replace(/\s*[([](?:\d{3,4}[pi]|4k|uhd|fhd|hd|sd)[)\]]\s*/gi, " ").replace(/\s+/g, " ").trim();
+  // Mémorisé : sur TV, chaque expression régulière passe par les polyfills (lent).
+  let clean = displayMemo.get(ch.name);
+  if (clean === undefined) {
+    clean = ch.name.replace(/\s*[([](?:\d{3,4}[pi]|4k|uhd|fhd|hd|sd)[)\]]\s*/gi, " ").replace(/\s+/g, " ").trim();
+    if (displayMemo.size > 50000) displayMemo.clear();
+    displayMemo.set(ch.name, clean);
+  }
   return clean || ch.name;
 }

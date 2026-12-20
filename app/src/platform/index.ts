@@ -132,7 +132,7 @@ export interface Backend {
    * Version web : reprend du cache les sources dont la signature n'a pas changé (`onSource` reçoit
    * chacune, listes iptv-org d'abord) et oublie celles qui ne sont plus dans `configured`.
    */
-  cacheLoad?(sources: { id: string; signature: string; iptvOrg: boolean }[], configured: string[], onSource: (r: CachedLoad) => void): Promise<void>;
+  cacheLoad?(sources: { id: string; signature: string; iptvOrg: boolean; kind: Source["kind"] }[], configured: string[], onSource: (r: CachedLoad) => void): Promise<void>;
   /** Version web : guide gardé du lancement précédent pour ces adresses, aussitôt disponible. */
   epgRestore?(urls: string[]): Promise<EpgStats | null>;
   /** Place occupée par le cache (données retéléchargeables). */

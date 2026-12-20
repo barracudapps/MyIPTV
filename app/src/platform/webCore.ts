@@ -429,17 +429,24 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
     }
   }
 
-  /** Sources du cache au format précédent, réécrites compressées quand rien d'autre ne presse. */
-  const rewrite: [string, CachedSource][] = [];
+  /**
+   * Sources du cache au format précédent, réécrites compressées quand rien d'autre ne presse, les
+   * plus grosses d'abord. Le quota d'une TV est souvent plein : l'ancien enregistrement est
+   * effacé avant d'écrire le nouveau (sinon l'écriture échoue faute de place) ; si elle échoue
+   * quand même, la source est simplement rechargée au lancement suivant.
+   */
+  const rewrite: [string, CachedSource, number][] = [];
   let rewriting = false;
   async function rewriteOld() {
     if (rewriting) return;
     rewriting = true;
-    await new Promise((r) => setTimeout(r, 60_000));
+    await new Promise((r) => setTimeout(r, 20_000));
+    rewrite.sort((a, b) => b[2] - a[2]);
     for (let e = rewrite.shift(); e; e = rewrite.shift()) {
       const [id, c] = e;
+      await deleteCache([id]);
       await putCache(codec, id, c);
-      await new Promise((r) => setTimeout(r, 200));
+      await new Promise((r) => setTimeout(r, 50));
     }
     rewriting = false;
   }
@@ -491,8 +498,11 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
         loaded.set(r.id, c.channels);
         if (r.iptvOrg) claim(r.id, c.channels);
         if (c.vodJson) pendingVod.set(r.id, c.vodJson);
-        if (c.old) rewrite.push([r.id, c]);
-        const out: CachedLoad = { id: r.id, channels: c.channels, shared, epgUrls: c.epgUrls, vodCounts: c.vodCounts ?? {}, fetchedAt: c.fetchedAt, hash: c.hash };
+        if (c.old) rewrite.push([r.id, c, c.channels.length + (c.vodJson?.length ?? 0) / 200]);
+        // Catalogue Internet Archive rangé par une version qui le plafonnait à 800 fiches sur TV :
+        // actualisé tout de suite pour montrer tous les films.
+        const capped = c.old && r.kind === "archive" && env.worker && !HAS_WASM;
+        const out: CachedLoad = { id: r.id, channels: c.channels, shared, epgUrls: c.epgUrls, vodCounts: c.vodCounts ?? {}, fetchedAt: capped ? 0 : c.fetchedAt, hash: capped ? undefined : c.hash };
         onSource(out);
       }
       if (rewrite.length) void rewriteOld();
