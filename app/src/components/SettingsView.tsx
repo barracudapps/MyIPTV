@@ -1,3 +1,4 @@
+import { CacheSettings } from "./CacheSettings";
 import { BufferChoice } from "./BufferChoice";
 import { isTvDevice } from "../lib/compat";
 import { useMemo, useState } from "react";
@@ -23,7 +24,7 @@ import { sectionOf } from "../lib/sections";
 import { TraktCard } from "./TraktCard";
 import { t, plural } from "../lib/t";
 
-type Section = "appearance" | "languages" | "profiles" | "parental" | "playback" | "meta" | "fun" | "menu" | "share" | "remote" | "network" | "stats" | "prevention" | "about";
+type Section = "appearance" | "languages" | "profiles" | "parental" | "playback" | "meta" | "fun" | "menu" | "share" | "remote" | "network" | "stats" | "storage" | "prevention" | "about";
 
 export function SettingsView() {
   const profile = useActiveProfile()!;
@@ -42,6 +43,7 @@ export function SettingsView() {
     ["remote", t("Télécommande"), "phone", true],
     ["network", t("Réseau"), "cast", profile.kind !== "child"],
     ["stats", t("Statistiques"), "chart", true],
+    ["storage", t("Stockage"), "folder", true],
     ["prevention", t("Reconnaître une offre illégale"), "alert", true],
     ["about", t("À propos"), "info", true],
   ];
@@ -67,6 +69,7 @@ export function SettingsView() {
         {section === "remote" && <RemoteSettings />}
         {section === "network" && profile.kind !== "child" && <HandoffSettings />}
         {section === "stats" && <StatsView />}
+        {section === "storage" && <CacheSettings />}
         {section === "prevention" && <Prevention />}
         {section === "about" && <About />}
       </div>

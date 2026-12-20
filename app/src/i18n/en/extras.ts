@@ -79,6 +79,17 @@ const EN: Record<string, string> = {
   "Stockage utilisé": "Storage used",
   "Calcul…": "Calculating…",
   "Non disponible sur cet appareil.": "Not available on this device.",
+  "Stockage": "Storage",
+  "Listes déjà analysées, guide des programmes et fiches gardés pour démarrer vite. Tout se retélécharge au besoin.": "Already parsed lists, the programme guide and details kept for a fast start. Everything downloads again when needed.",
+  "Sources analysées": "Parsed sources",
+  "Métadonnées et mises à jour": "Metadata and updates",
+  "Total": "Total",
+  "{used} utilisés sur {quota} permis à l'application": "{used} used of the {quota} allowed for the app",
+  "Vider le cache": "Clear cache",
+  "Vider le cache ?": "Clear the cache?",
+  "Les listes analysées et le guide des programmes seront effacés, puis retéléchargés : le prochain lancement sera plus lent.": "Parsed lists and the programme guide will be deleted, then downloaded again: the next launch will be slower.",
+  "Restent intacts : la configuration, les sources, les profils, les favoris et la progression de lecture.": "Kept as is: settings, sources, profiles, favourites and playback progress.",
+  "Cache vidé : les listes et le guide seront retéléchargés au prochain lancement.": "Cache cleared: lists and the guide will be downloaded again at the next launch.",
 };
 
 export default EN;

@@ -81,6 +81,7 @@ pub fn run() {
             share::share_start,
             stats::sys_stats,
             stats::storage_usage,
+            stats::clear_cache,
             cast::cast_discover,
             cast::cast_start,
             cast::cast_control,

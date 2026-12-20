@@ -88,3 +88,23 @@ pub async fn storage_usage(st: tauri::State<'_, std::sync::Arc<crate::state::App
     .await
     .map_err(|e| e.to_string())
 }
+
+/// Réglages › « Vider le cache » : listes, guides, métadonnées et mises à jour téléchargées,
+/// tout ce qui se retélécharge. Configuration, profils, progression et enregistrements restent.
+#[tauri::command]
+pub async fn clear_cache(st: tauri::State<'_, std::sync::Arc<crate::state::AppState>>) -> Result<(), String> {
+    let cache = st.cache_dir.clone();
+    tokio::task::spawn_blocking(move || {
+        for d in ["sources", "epg", "meta", "updates"] {
+            let p = cache.join(d);
+            if p.exists() {
+                std::fs::remove_dir_all(&p).map_err(|e| e.to_string())?;
+            }
+            // Les écritures suivantes supposent le dossier présent (créé au lancement).
+            std::fs::create_dir_all(&p).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
