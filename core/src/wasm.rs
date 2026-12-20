@@ -13,6 +13,8 @@ thread_local! {
     /// Guide en cours de lecture par morceaux, et chaînes qu'il doit couvrir.
     static EPG_STREAM: RefCell<Option<XmltvStream>> = const { RefCell::new(None) };
     static EPG_FILTER: RefCell<Option<EpgFilter>> = const { RefCell::new(None) };
+    /// Guide en cours d'actualisation : le précédent reste servi jusqu'à `epgCommit`.
+    static EPG_NEXT: RefCell<Option<Epg>> = const { RefCell::new(None) };
 }
 
 /// Passage par une chaîne JSON : le `JSON.parse` du moteur JavaScript construit les
@@ -125,8 +127,39 @@ pub fn epg_end() -> Result<usize, JsValue> {
         .with(|f| stream.finish(f.borrow().as_ref()))
         .map_err(err)?;
     let n = parsed.programmes.values().map(Vec::len).sum();
-    EPG.with(|e| e.borrow_mut().merge(parsed));
+    let mut parsed = Some(parsed);
+    EPG_NEXT.with(|x| {
+        if let Some(next) = x.borrow_mut().as_mut() {
+            next.merge(parsed.take().unwrap_or_default());
+        }
+    });
+    if let Some(p) = parsed {
+        EPG.with(|e| e.borrow_mut().merge(p));
+    }
     Ok(n)
+}
+
+/// Actualisation du guide : les guides lus ensuite sont mis de côté, le guide actuel reste servi.
+#[wasm_bindgen(js_name = epgBegin)]
+pub fn epg_begin() {
+    EPG_NEXT.with(|x| *x.borrow_mut() = Some(Epg::default()));
+}
+
+/// Fin de l'actualisation : le nouveau guide remplace l'ancien.
+#[wasm_bindgen(js_name = epgCommit)]
+pub fn epg_commit() {
+    if let Some(next) = EPG_NEXT.with(|x| x.borrow_mut().take()) {
+        EPG.with(|e| *e.borrow_mut() = next);
+    }
+}
+
+/// Programmes d'un lot de chaînes transmises en JSON (plus rapide que des objets sur TV).
+#[wasm_bindgen(js_name = programmesJson)]
+pub fn programmes_json(channels: &str, from: f64, to: f64) -> Result<JsValue, JsValue> {
+    let channels: Vec<Channel> = serde_json::from_str(channels).map_err(err)?;
+    let map: std::collections::HashMap<String, _> =
+        EPG.with(|e| channels.iter().map(|c| (c.id.clone(), e.borrow().for_channel(c, from as i64, to as i64))).collect());
+    to_js(&map)
 }
 
 /// Abandonne le guide en cours de lecture (erreur réseau).
@@ -138,6 +171,7 @@ pub fn epg_abort() {
 #[wasm_bindgen(js_name = clearEpg)]
 pub fn clear_epg() {
     EPG.with(|e| *e.borrow_mut() = Epg::default());
+    EPG_NEXT.with(|x| x.borrow_mut().take());
 }
 
 /// Programmes d'un lot de chaînes : `{ [channelId]: Programme[] }`.

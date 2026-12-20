@@ -47,6 +47,12 @@ export function setUiLanguage(lang: UiLanguage) {
   location.reload();
 }
 
+/** Langue fixée sans recharger (Web Worker du cœur : il reçoit celle de l'interface). */
+export function setUiLanguageQuiet(lang: UiLanguage) {
+  current = lang;
+  void loadUiLanguage();
+}
+
 /** Dictionnaire de la langue choisie ; le français (langue du code) n'en a pas besoin. */
 const DICTS: Record<UiLanguage, Record<string, string> | null> = { fr: null, en: null };
 

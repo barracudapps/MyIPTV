@@ -9,6 +9,32 @@ export interface LoadOptions {
   known?: (url: string) => boolean;
   /** Empreinte du dernier contenu chargé : s'il n'a pas changé, rien n'est réanalysé. */
   hash?: string;
+  /**
+   * Version web : liste iptv-org dont les entrées déjà fournies par une autre liste iptv-org
+   * ne sont ni analysées ni gardées (le cœur suit quelle liste fournit chaque adresse).
+   */
+  iptvOrg?: boolean;
+  /** Version web : signature de la configuration ; le cœur range alors le résultat dans son cache. */
+  signature?: string;
+}
+
+/** Source reprise du cache de la version web (chaînes prêtes, contenus gardés par le cœur). */
+export interface CachedLoad {
+  id: string;
+  channels: Channel[];
+  /** Adresses fournies par une autre liste iptv-org. */
+  shared: string[];
+  epgUrls: string[];
+  vodCounts: Record<string, number>;
+  fetchedAt: number;
+  hash?: string;
+}
+
+/** Place occupée par le cache des données retéléchargeables (octets). */
+export interface CacheUsage {
+  sources: number;
+  guides: number;
+  other: number;
 }
 
 export interface SourcePartial {
@@ -94,16 +120,28 @@ export interface Backend {
   readonly name: "native" | "web";
   /** Timeshift sur disque disponible (pause longue du direct). */
   readonly diskTimeshift: boolean;
+  /** Chargements et analyses hors du fil de l'interface (Web Worker) : rien à espacer. */
+  readonly offThread?: boolean;
   /**
    * Charge une source. `onPartial` reçoit, pendant le chargement, des lots de chaînes déjà
    * prêtes (affichage au fur et à mesure) ; le résultat final les remplace.
    */
   loadSource(source: Source, force: boolean, onPartial?: (p: SourcePartial) => void, options?: LoadOptions): Promise<SourceResult>;
   previewSource(source: Source): Promise<SourceResult & { risk: RiskReport }>;
-  /** Chaînes d'une source reprises du cache (version web) : le guide doit pouvoir s'y rattacher. */
-  adoptSource?(id: string, channels: Channel[], vod?: VodItem[]): void;
+  /**
+   * Version web : reprend du cache les sources dont la signature n'a pas changé (`onSource` reçoit
+   * chacune, listes iptv-org d'abord) et oublie celles qui ne sont plus dans `configured`.
+   */
+  cacheLoad?(sources: { id: string; signature: string; iptvOrg: boolean }[], configured: string[], onSource: (r: CachedLoad) => void): Promise<void>;
+  /** Version web : guide gardé du lancement précédent pour ces adresses, aussitôt disponible. */
+  epgRestore?(urls: string[]): Promise<EpgStats | null>;
+  /** Place occupée par le cache (données retéléchargeables). */
+  cacheUsage?(): Promise<CacheUsage>;
+  /** Vide le cache : listes, guides, métadonnées. Configuration, profils et progression restent. */
+  clearCache?(): Promise<void>;
   removeSource(id: string, purge: boolean): Promise<void>;
-  loadEpg(urls: string[], force: boolean): Promise<EpgStats>;
+  /** `onProgress` : guide partiel déjà consultable (version web, guide par guide). */
+  loadEpg(urls: string[], force: boolean, onProgress?: (s: EpgStats) => void): Promise<EpgStats>;
   programmes(channels: Channel[], from: number, to: number): Promise<Record<string, Programme[]>>;
   catchupUrl(channel: Channel, start: number, stop: number): Promise<string | null>;
   searchProgrammes(query: string, limit: number): Promise<{ channelId: string; programme: Programme }[]>;

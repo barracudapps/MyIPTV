@@ -1,5 +1,5 @@
 /// <reference types="vitest" />
-import { defineConfig } from "vite";
+import { defineConfig, transformWithEsbuild, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import legacy from "@vitejs/plugin-legacy";
 import pkg from "./package.json";
@@ -25,6 +25,20 @@ function focusVisibleFallback(): PostcssPlugin {
   };
 }
 
+/**
+ * Worker du cœur (version web/TV) : script classique (pas de modules ES sur Chromium 56) dont la
+ * syntaxe est abaissée pour Chromium 56 ; le paquet « legacy » de l'interface ne le couvre pas.
+ */
+function workerForOldTvs(): Plugin {
+  return {
+    name: "worker-chrome56",
+    async renderChunk(code, chunk) {
+      const r = await transformWithEsbuild(code, chunk.fileName, { target: "chrome56", minify: true, format: "iife", supported: { "dynamic-import": false } });
+      return { code: r.code, map: null };
+    },
+  };
+}
+
 const host = process.env.TAURI_DEV_HOST;
 
 export default defineConfig(({ mode }) => ({
@@ -36,6 +50,7 @@ export default defineConfig(({ mode }) => ({
     __WEB_BACKEND__: JSON.stringify(mode !== "production"),
     __NATIVE_BACKEND__: JSON.stringify(mode !== "web"),
   },
+  worker: { format: "iife", plugins: () => (mode === "web" ? [workerForOldTvs()] : []), rollupOptions: { output: { inlineDynamicImports: true } } },
   css: mode === "web" ? { postcss: { plugins: [focusVisibleFallback(), legacyCss()] } } : undefined,
   clearScreen: false,
   test: { environment: "jsdom", include: ["src/**/*.test.ts"] },

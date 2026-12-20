@@ -1,636 +1,133 @@
-import { IdDeduper, completePrefix, dropKnownEntries, headerLine, readM3uProgressive } from "../lib/m3uStream";
-import { contentHash } from "../lib/sourceKey";
-import { whenIdle, yieldToMain } from "../lib/sched";
+import type { Backend } from ".";
 import { isTvDevice } from "../lib/compat";
-import { t } from "../lib/t";
-import { newAbortController } from "../lib/compat";
-import type { Backend, LoadOptions, SourcePartial } from ".";
-import type { Handoff } from "../types";
-import type { Channel, Credit, PlayInfo, RiskReport, StreamKind, VodDetail, VodFacets, VodItem, VodKind, VodPage, VodQuery } from "../types";
+import { uiLanguage } from "../lib/t";
+import type { Call, Init, Reply } from "./workerProtocol";
+// Script du Worker, construit à part (format classique : la TV n'a pas les modules ES).
+import workerUrl from "./web.worker?worker&url";
 
 /**
- * Version web / smart TV : le cœur Rust tourne en WebAssembly.
- * Limites : pas de proxy (le serveur doit autoriser CORS) et timeshift
- * limité au tampon mémoire du lecteur.
+ * Version web / smart TV : le cœur tourne dans un Web Worker et l'interface ne reçoit que des
+ * résultats prêts (chaînes d'une source, page de films, programmes d'un lot de chaînes). Sans
+ * Worker utilisable, le même cœur tourne sur le fil principal, découpé en tranches.
  */
-type Wasm = {
-  default: (input?: unknown) => Promise<unknown>;
-  parseM3u(text: string, sourceId: string): { channels: Channel[]; epgUrls: string[]; vod?: VodItem[] };
-  m3uVod(text: string, sourceId: string): VodItem[];
-  handoffSeal(code: string, json: string, nonce: Uint8Array): Uint8Array;
-  handoffReceive(code: string, data: Uint8Array, now: number): Handoff;
-  xtreamApiUrl(server: string, user: string, pass: string, action?: string): string;
-  xtreamXmltvUrl(server: string, user: string, pass: string): string;
-  xtreamChannels(server: string, user: string, pass: string, output: string, sourceId: string, cats: string, streams: string): Channel[];
-  clearEpg(): void;
-  epgFilter(ids: string[], names: string[], from: number, to: number): void;
-  epgFeed(bytes: Uint8Array): void;
-  epgEnd(): number;
-  epgAbort(): void;
-  programmes(channels: Channel[], from: number, to: number): Record<string, never>;
-  catchupUrl(channel: Channel, start: number, stop: number, now: number): string | undefined;
-  analyzeRisk(channels: Channel[]): RiskReport;
-  youtubeEmbed(url: string): string | undefined;
-  isYoutube(url: string): boolean;
-  setVod(sourceId: string, items: VodItem[]): void;
-  vodQuery(q: VodQuery): VodPage;
-  vodFacets(kind: string | undefined, prefs: string[], adult: boolean): VodFacets;
-  vodSearch(text: string, field: string, prefs: string[], adult: boolean, perKind: number): Partial<Record<VodKind, VodPage>>;
-  vodItem(id: string): VodItem | null;
-  vodByTmdb(ids: number[]): VodItem[];
-  vodEnrich(id: string, detail: VodDetail): void;
-  vodWithPerson(name: string): VodItem[];
-  vodMatchCredit(title: string, year: number | undefined, tmdbId: number | undefined, kind: string): VodItem | null;
-  xtreamVodItems(server: string, user: string, pass: string, output: string, sourceId: string, vcats: string, vstreams: string, scats: string, series: string): VodItem[];
-  archiveSearchUrl(collection: string, mediatype: string, rows: number): string;
-  archiveItems(json: string, kind: string, sourceId: string, groupShows: boolean): VodItem[];
-  librivoxUrl(language: string | undefined, rows: number): string;
-  radioSearchUrl(country: string | undefined, limit: number): string;
-  radioItems(json: string, sourceId: string): VodItem[];
-  podcastChartUrl(country: string, limit: number): string;
-  podcastChartIds(json: string): string[];
-  podcastLookupUrl(ids: string[], country: string): string;
-  podcastItems(json: string, sourceId: string, country: string): VodItem[];
-  jellyfinItemsUrl(server: string, userId: string): string;
-  jellyfinAuthHeader(token?: string): string;
-  jellyfinItems(json: string, sourceId: string, server: string, token: string): VodItem[];
-  detailPlan(item: VodItem, jellyfinUser?: string): { kind: string; url?: string; episodesUrl?: string };
-  detailBuild(item: VodItem, body?: string, episodesBody?: string, rss?: Uint8Array): VodDetail;
-  tmdbIsBearer(key: string): boolean;
-  tmdbSearchUrl(kind: string, title: string, year: number | undefined, key: string, lang: string): string;
-  tmdbPick(json: string, title: string): number | undefined;
-  tmdbDetailsUrl(kind: string, id: number, key: string, lang: string): string;
-  tmdbApply(detail: VodDetail, json: string): VodDetail;
-  omdbUrl(imdbId: string, key: string): string;
-  omdbApply(detail: VodDetail, json: string): VodDetail;
-  tmdbPersonSearchUrl(name: string, key: string, lang: string): string;
-  tmdbPersonUrl(id: number, key: string, lang: string): string;
-  tmdbPersonInfo(json: string): { photo?: string; biography?: string; birthday?: string; knownFor?: string; credits: (Credit & { tmdbId: number; title: string; year?: number; kind: string })[] };
-  shareId(code: string): string;
-  shareOpen(code: string, data: Uint8Array): string;
-};
+const wasmUrls = import.meta.glob("../wasm/iptv_core_bg.wasm", { query: "?url", import: "default", eager: true }) as Record<string, string>;
 
-const SHARE_PORT = 47820;
+/** Délai au-delà duquel un Worker muet est abandonné pour le cœur sur le fil principal. */
+const READY_TIMEOUT = 45_000;
 
-const wasmModules = import.meta.glob("../wasm/iptv_core.js");
-// Repli JavaScript pur (wasm2js) pour les navigateurs sans WebAssembly (TV Samsung 2018, Tizen 4 = Chromium 56).
-const jsModules = import.meta.glob("../wasm-js/iptv_core.js");
+/** Méthodes du cœur appelables ; les autres propriétés (nom, sous-objets) sont fixes. */
+const METHODS = [
+  "loadSource",
+  "previewSource",
+  "cacheLoad",
+  "epgRestore",
+  "cacheUsage",
+  "clearCache",
+  "removeSource",
+  "loadEpg",
+  "programmes",
+  "catchupUrl",
+  "searchProgrammes",
+  "vodQuery",
+  "vodFacets",
+  "vodSearch",
+  "vodDetail",
+  "vodByTmdb",
+  "person",
+  "jellyfinLogin",
+  "recList",
+  "recSchedule",
+  "recCancel",
+  "recInfo",
+  "handoffSend",
+  "handoffFetch",
+  "shareFetch",
+  "probeStream",
+  "play",
+  "openStream",
+  "stop",
+] as const;
 
-async function loadWasm(): Promise<Wasm> {
-  if (typeof WebAssembly !== "object") {
-    const fallback = jsModules["../wasm-js/iptv_core.js"];
-    if (!fallback) throw new Error("Repli JavaScript absent : lancez `npm run wasm:js`.");
-    // Le module est déjà initialisé à l'import (cible bundler) : pas d'appel à default().
-    return (await fallback()) as Wasm;
+function absolute(url: string): string {
+  try {
+    return new URL(url, location.href).href;
+  } catch {
+    return url;
   }
-  const loader = wasmModules["../wasm/iptv_core.js"];
-  if (!loader) throw new Error("Module WebAssembly absent : lancez `npm run wasm`.");
-  const mod = (await loader()) as Wasm;
-  await mod.default();
-  return mod;
 }
 
-function guessKind(url: string): StreamKind {
-  const path = url.split(/[?#]/)[0].toLowerCase();
-  if (path.endsWith(".m3u8") || path.endsWith(".m3u")) return "hls";
-  if (/\.(mp4|mkv|webm|mov|m4v|mp3|aac)$/.test(path)) return "native";
-  return "mpegts";
+/** Worker depuis son fichier ; sinon (adresse refusée) depuis son texte, par une adresse blob:. */
+function spawn(): Worker {
+  try {
+    return new Worker(workerUrl);
+  } catch {
+    const x = new XMLHttpRequest();
+    x.open("GET", workerUrl, false);
+    x.send();
+    return new Worker(URL.createObjectURL(new Blob([x.responseText], { type: "text/javascript" })));
+  }
 }
 
-const now = () => Math.floor(Date.now() / 1000);
+function workerBackend(): Promise<Backend> {
+  return new Promise((resolve, reject) => {
+    const worker = spawn();
+    let seq = 0;
+    const pending = new Map<number, { ok: (v: unknown) => void; ko: (e: Error) => void; cbs: ((v: unknown) => void)[] }>();
+    const timer = setTimeout(() => (worker.terminate(), reject(new Error("Worker muet"))), READY_TIMEOUT);
+    worker.onerror = (e) => {
+      // Erreur au chargement du script : le cœur passera sur le fil principal.
+      clearTimeout(timer);
+      e.preventDefault?.();
+      reject(new Error(e.message || "Worker"));
+    };
+    worker.onmessage = (ev: MessageEvent<Reply>) => {
+      const d = ev.data;
+      if ("ready" in d) {
+        clearTimeout(timer);
+        resolve(proxy as unknown as Backend);
+        return;
+      }
+      if ("fatal" in d) {
+        clearTimeout(timer);
+        worker.terminate();
+        reject(new Error(d.fatal));
+        return;
+      }
+      const p = pending.get(d.id);
+      if (!p) return;
+      if ("cb" in d) p.cbs[d.cb]?.(d.v);
+      else if ("e" in d) (pending.delete(d.id), p.ko(new Error(d.e)));
+      else (pending.delete(d.id), p.ok(d.r));
+    };
+    const call =
+      (m: string) =>
+      (...args: unknown[]): Promise<unknown> =>
+        new Promise((ok, ko) => {
+          const id = ++seq;
+          const cbs: ((v: unknown) => void)[] = [];
+          // Les fonctions (progression) restent ici ; le Worker les rappelle par leur numéro.
+          const a = args.map((v) => (typeof v === "function" ? { __cb: cbs.push(v as (x: unknown) => void) - 1 } : v));
+          pending.set(id, { ok, ko, cbs });
+          worker.postMessage({ id, m, a } as Call);
+        });
+    const proxy: Record<string, unknown> = { name: "web", diskTimeshift: false, offThread: true };
+    for (const m of METHODS) proxy[m] = call(m);
+    const wasm = Object.values(wasmUrls)[0];
+    worker.postMessage({ init: true, wasmUrl: wasm ? absolute(wasm) : undefined, tv: isTvDevice, lang: uiLanguage() } as Init);
+  }) as Promise<Backend>;
+}
 
-/**
- * Taille des morceaux de liste analysés d'un seul tenant : ~0,3 s sur une TV de 2018 avec le
- * cœur en JavaScript ; plus large là où WebAssembly est disponible.
- */
-const PARSE_CHUNK = typeof WebAssembly === "object" ? 1 << 20 : 96 * 1024;
-/**
- * Contenus Internet Archive demandés au plus (les plus téléchargés d'abord) sans WebAssembly :
- * 3 000 fiches bloquaient une TV de 2018 plus de 8 s ; la configuration de la source est gardée.
- */
-const MAX_ARCHIVE_ROWS = typeof WebAssembly === "object" ? Infinity : 800;
-/** Octets de guide (souvent compressés) transmis au cœur d'un seul tenant. */
-const EPG_FEED = typeof WebAssembly === "object" ? 256 * 1024 : 16 * 1024;
+async function inThread(): Promise<Backend> {
+  const { createWebCore, loadWasm } = await import("./webCore");
+  return createWebCore(await loadWasm(), { tv: isTvDevice, worker: false });
+}
 
 export async function createWebBackend(): Promise<Backend> {
-  const w = await loadWasm();
-  const loaded = new Map<string, Channel[]>();
-  /** Sources dont des films, séries ou radios sont dans l'index du cœur. */
-  const withVod = new Set<string>();
-  /**
-   * Contenus repris du cache, transmis au cœur à la première requête sur les contenus et une
-   * source à la fois : les convertir coûte plus d'une seconde par catalogue sur TV.
-   */
-  const pendingVod = new Map<string, VodItem[]>();
-  async function flushVod() {
-    for (const [id, items] of [...pendingVod]) {
-      if (!pendingVod.delete(id)) continue;
-      w.setVod(id, items);
-      withVod.add(id);
-      if (pendingVod.size) await yieldToMain();
+  if (typeof Worker === "function")
+    try {
+      return await workerBackend();
+    } catch (e) {
+      console.warn("Cœur sans Worker :", e);
     }
-  }
-
-  async function fetchText(url: string): Promise<string> {
-    const r = await fetch(url).catch(() => {
-      throw new Error(t("Téléchargement impossible (le serveur n'autorise peut-être pas l'accès depuis le navigateur)."));
-    });
-    if (!r.ok) throw new Error(t("Le serveur a répondu {status}", { status: r.status }));
-    return r.text();
-  }
-
-  async function fetchJson(url: string, headers?: Record<string, string>): Promise<string> {
-    const r = await fetch(url, headers ? { headers } : undefined).catch(() => {
-      throw new Error("Service injoignable depuis le navigateur.");
-    });
-    if (!r.ok) throw new Error(t("Le serveur a répondu {status}", { status: r.status }));
-    return r.text();
-  }
-
-  /** Comptes Jellyfin chargés : source -> utilisateur (nécessaire aux fiches). */
-  const jellyfinUsers = new Map<string, string>();
-
-  type Loaded = { channels: Channel[]; epgUrls: string[]; vod: VodItem[] };
-
-  /**
-   * Assemblage de morceaux d'une liste M3U analysés séparément, avec le même résultat qu'une
-   * analyse d'un seul tenant : identifiants renumérotés d'un morceau à l'autre, films et séries
-   * regroupés sur les seuls morceaux qui en contiennent (les épisodes d'une série peuvent être
-   * dans plusieurs morceaux).
-   */
-  function m3uAssembler(sid: string, known?: (url: string) => boolean) {
-    const ids = new IdDeduper();
-    const channels: Channel[] = [];
-    const shared: string[] = [];
-    const epgUrls = new Set<string>();
-    const vodPieces: string[] = [];
-    let vod: VodItem[] = [];
-    return {
-      /** Analyse un morceau (en-tête compris) ; renvoie ses nouvelles chaînes. */
-      add(piece: string): Channel[] {
-        const f = known ? dropKnownEntries(piece, known) : { text: piece, shared: [] };
-        for (const u of f.shared) shared.push(u);
-        const pl = w.parseM3u(f.text, sid);
-        if (pl.vod?.length) (vodPieces.push(f.text), (vod = pl.vod));
-        for (const u of pl.epgUrls) epgUrls.add(u);
-        const fresh = ids.fix(pl.channels);
-        for (const c of fresh) channels.push(c);
-        return fresh;
-      },
-      result(): Loaded & { shared: string[] } {
-        if (vodPieces.length > 1) vod = w.m3uVod(vodPieces.join("\n"), sid);
-        return { channels, epgUrls: [...epgUrls], vod, shared };
-      },
-    };
-  }
-
-  /**
-   * Analyse d'une liste M3U par morceaux d'entrées complètes, en rendant la main entre deux :
-   * l'index iptv-org (2,6 Mo) bloquait la TV 8 à 14 s d'un seul tenant avec le cœur en
-   * JavaScript (wasm2js). Les entrées déjà fournies par une autre liste (`known`) sont
-   * écartées avant l'analyse.
-   */
-  async function parseM3uSliced(text: string, sid: string, opts: LoadOptions | undefined, onPartial?: (p: SourcePartial) => void): Promise<Loaded & { shared: string[] }> {
-    const parts = m3uAssembler(sid, opts?.known);
-    await feedSliced(parts, text, onPartial);
-    return parts.result();
-  }
-
-  /** Transmet `text` par morceaux d'entrées complètes (en-tête répété), en rendant la main entre deux. */
-  async function feedSliced(parts: ReturnType<typeof m3uAssembler>, text: string, onPartial?: (p: SourcePartial) => void) {
-    const header = headerLine(text);
-    for (let pos = 0; pos < text.length; ) {
-      let end = text.length;
-      if (end - pos > PARSE_CHUNK) {
-        const cut = completePrefix(text.slice(pos, pos + PARSE_CHUNK));
-        if (cut) end = pos + cut;
-      }
-      const piece = text.slice(pos, end);
-      const fresh = parts.add(pos && header ? header + "\n" + piece : piece);
-      pos = end;
-      if (onPartial && fresh.length) onPartial({ channels: fresh, done: 0, total: 0 });
-      if (pos < text.length) await yieldToMain();
-    }
-  }
-
-  /** Mêmes sources que l'application native, avec les analyseurs du cœur en WebAssembly. */
-  async function fetchSource(source: Parameters<Backend["loadSource"]>[0], onPartial?: Parameters<Backend["loadSource"]>[2], opts?: LoadOptions): Promise<Loaded & { shared?: string[]; hash?: string; unchanged?: boolean }> {
-    const sid = source.id;
-    switch (source.kind) {
-      case "m3uUrl": {
-        const r = await fetch(source.url).catch(() => {
-          throw new Error(t("Téléchargement impossible (le serveur n'autorise peut-être pas l'accès depuis le navigateur)."));
-        });
-        if (!r.ok) throw new Error(t("Le serveur a répondu {status}", { status: r.status }));
-        if (!onPartial || opts?.hash) {
-          // Actualisation : un contenu identique au précédent n'est pas réanalysé.
-          const text = await r.text();
-          const hash = contentHash(text);
-          if (hash === opts?.hash) return { channels: [], epgUrls: [], vod: [], hash, unchanged: true };
-          return { ...(await parseM3uSliced(text, sid, opts, onPartial)), hash };
-        }
-        // Premier chargement : chaque morceau est analysé pendant le téléchargement (premières
-        // chaînes affichées sans attendre la fin) et le résultat final en est l'assemblage.
-        const parts = m3uAssembler(sid, opts?.known);
-        let consumed = 0;
-        const text = await readM3uProgressive(
-          r,
-          (chunk, p, upTo) => {
-            consumed = upTo;
-            const fresh = parts.add(chunk);
-            if (fresh.length) onPartial({ channels: fresh, ...p });
-          },
-          PARSE_CHUNK,
-        );
-        // Reste de la liste après le dernier morceau, découpé à son tour.
-        const rest = text.slice(consumed);
-        const head = consumed ? headerLine(text) : "";
-        if (rest.trim()) await feedSliced(parts, head ? head + "\n" + rest : rest, onPartial);
-        return { ...parts.result(), hash: contentHash(text) };
-      }
-      case "m3uText":
-        return parseM3uSliced(source.content, sid, opts, onPartial);
-      case "xtream": {
-        const { server, username, password } = source;
-        const api = (action: string) => fetchText(w.xtreamApiUrl(server, username, password, action)).catch(() => "[]");
-        // Directs d'abord : affichés pendant que les catalogues de films et séries arrivent.
-        const vodTexts = Promise.all(["get_vod_categories", "get_vod_streams", "get_series_categories", "get_series"].map(api));
-        const [cats, streams] = await Promise.all(["get_live_categories", "get_live_streams"].map(api));
-        if (onPartial && streams !== "[]") onPartial({ channels: w.xtreamChannels(server, username, password, source.output ?? "m3u8", sid, cats, streams), done: 0, total: 0 });
-        const [vcats, vstreams, scats, series] = await vodTexts;
-        if (streams === "[]" && vstreams === "[]" && series === "[]") throw new Error(t("Serveur Xtream injoignable ou identifiants refusés."));
-        return {
-          channels: w.xtreamChannels(server, username, password, source.output ?? "m3u8", sid, cats, streams),
-          epgUrls: [w.xtreamXmltvUrl(server, username, password)],
-          vod: w.xtreamVodItems(server, username, password, source.output ?? "m3u8", sid, vcats, vstreams, scats, series),
-        };
-      }
-      case "archive":
-        return { channels: [], epgUrls: [], vod: w.archiveItems(await fetchJson(w.archiveSearchUrl(source.collection, source.mediatype, Math.min(source.rows ?? 400, MAX_ARCHIVE_ROWS))), source.content, sid, true) };
-      case "librivox": {
-        const langs = source.languages.length ? source.languages.slice(0, 6) : [undefined];
-        const vod: VodItem[] = [];
-        for (const l of langs) {
-          const text = await fetchJson(w.librivoxUrl(l, 400)).catch(() => null);
-          if (!text) continue;
-          for (const i of w.archiveItems(text, "audiobook", sid, false)) vod.push(i.languages?.length || !l ? i : { ...i, languages: [l] });
-        }
-        return { channels: [], epgUrls: [], vod };
-      }
-      case "radioBrowser": {
-        const urls = [...source.countries.slice(0, 8).map((c) => w.radioSearchUrl(c, 300)), w.radioSearchUrl(undefined, 300)];
-        const seen = new Set<string>();
-        const vod: VodItem[] = [];
-        for (const u of urls) {
-          const text = await fetchJson(u).catch(() => null);
-          if (text) for (const i of w.radioItems(text, sid)) if (!seen.has(i.id)) (seen.add(i.id), vod.push(i));
-        }
-        if (!vod.length) throw new Error("Annuaire des radios injoignable.");
-        return { channels: [], epgUrls: [], vod };
-      }
-      case "podcasts": {
-        const seen = new Set<string>();
-        const vod: VodItem[] = [];
-        for (const c of source.countries.slice(0, 6)) {
-          const chart = await fetchJson(w.podcastChartUrl(c, 200)).catch(() => null);
-          if (!chart) continue;
-          const ids = w.podcastChartIds(chart);
-          for (let i = 0; i < ids.length; i += 100) {
-            const text = await fetchJson(w.podcastLookupUrl(ids.slice(i, i + 100), c)).catch(() => null);
-            if (text) for (const it of w.podcastItems(text, sid, c)) if (!seen.has(it.id)) (seen.add(it.id), vod.push(it));
-          }
-        }
-        return { channels: [], epgUrls: [], vod };
-      }
-      case "jellyfin": {
-        jellyfinUsers.set(sid, source.userId);
-        const text = await fetchJson(w.jellyfinItemsUrl(source.server, source.userId), { Authorization: w.jellyfinAuthHeader(source.token) });
-        return { channels: [], epgUrls: [], vod: w.jellyfinItems(text, sid, source.server, source.token) };
-      }
-    }
-  }
-
-  const vodCounts = (vod: VodItem[]) => {
-    const n: Record<string, number> = {};
-    for (const i of vod) if (i.kind) n[i.kind] = (n[i.kind] ?? 0) + 1;
-    return n;
-  };
-
-  /** Fiches et réponses des API de métadonnées, gardées pour la session. */
-  const details = new Map<string, VodDetail>();
-  const metaCache = new Map<string, string>();
-  async function metaJson(url: string, bearer?: string): Promise<string> {
-    const hit = metaCache.get(url);
-    if (hit) return hit;
-    const text = await fetchJson(url, bearer ? { Authorization: `Bearer ${bearer.trim()}` } : undefined);
-    if (metaCache.size > 500) metaCache.clear();
-    metaCache.set(url, text);
-    return text;
-  }
-
-  /** Fiche selon la source du contenu (épisodes, pistes, fichiers). */
-  async function sourceDetail(item: VodItem): Promise<VodDetail> {
-    const plan = w.detailPlan(item, jellyfinUsers.get(item.sourceId));
-    const jf = item.sourceRef?.type === "jellyfin" ? { Authorization: w.jellyfinAuthHeader(item.sourceRef.token) } : undefined;
-    switch (plan.kind) {
-      case "xtream-series":
-      case "xtream-movie":
-      case "archive":
-        return w.detailBuild(item, await fetchJson(plan.url!));
-      case "jellyfin":
-        return w.detailBuild(item, await fetchJson(plan.url!, jf), plan.episodesUrl ? await fetchJson(plan.episodesUrl, jf).catch(() => undefined) : undefined);
-      case "rss": {
-        const r = await fetch(plan.url!).catch(() => {
-          throw new Error("Flux du podcast injoignable depuis le navigateur.");
-        });
-        return w.detailBuild(item, undefined, undefined, new Uint8Array(await r.arrayBuffer()));
-      }
-      default:
-        return w.detailBuild(item);
-    }
-  }
-
-  return {
-    name: "web",
-    diskTimeshift: false,
-    async loadSource(source, _force, onPartial, opts) {
-      const pl = await fetchSource(source, onPartial, opts);
-      if (pl.unchanged) return { channels: [], vodCounts: {}, epgUrls: [], fetchedAt: now(), hash: pl.hash, unchanged: true };
-      loaded.set(source.id, pl.channels);
-      // Reconstruire l'index des films coûte cher : rien à faire pour une liste sans contenus.
-      pendingVod.delete(source.id);
-      if (pl.vod.length || withVod.has(source.id)) w.setVod(source.id, pl.vod);
-      if (pl.vod.length) withVod.add(source.id);
-      else withVod.delete(source.id);
-      // L'analyse des risques sert à l'ajout d'une source (aperçu), pas à chaque chargement.
-      return { channels: pl.channels, vodCounts: vodCounts(pl.vod), epgUrls: [...pl.epgUrls, ...source.epgUrls], fetchedAt: now(), shared: pl.shared, hash: pl.hash, vod: pl.vod };
-    },
-    adoptSource(id, channels, vod) {
-      loaded.set(id, channels);
-      if (vod?.length) pendingVod.set(id, vod);
-    },
-    async previewSource(source) {
-      const pl = await fetchSource(source);
-      // Les films et séries comptent dans l'analyse, comme dans l'application native.
-      const asChannels = pl.vod.map((i) => ({ id: i.id, sourceId: i.sourceId, name: i.rawName || i.title, url: i.url ?? "", group: i.category }) as Channel);
-      return { channels: [], vodCounts: vodCounts(pl.vod), epgUrls: pl.epgUrls, risk: w.analyzeRisk([...pl.channels, ...asChannels]), fetchedAt: now() };
-    },
-    async removeSource(id) {
-      loaded.delete(id);
-      pendingVod.delete(id);
-      if (withVod.delete(id)) w.setVod(id, []);
-      jellyfinUsers.delete(id);
-    },
-    async loadEpg(urls) {
-      w.clearEpg();
-      // Seuls les identifiants et noms servent à retenir les chaînes du guide : bien moins à
-      // transmettre au cœur que les chaînes entières.
-      const ids: string[] = [];
-      const names: string[] = [];
-      for (const list of loaded.values())
-        for (const c of list) {
-          if (c.tvgId) ids.push(c.tvgId);
-          names.push(c.name);
-          if (c.tvgName) names.push(c.tvgName);
-        }
-      w.epgFilter(ids, names, now() - 8 * 86400, now() + 4 * 86400);
-      const errors: string[] = [];
-      const missing: string[] = [];
-      let programmes = 0;
-      for (const url of new Set(urls)) {
-        try {
-          const r = await fetch(url);
-          if (r.status === 404 || r.status === 410) {
-            missing.push(url);
-            continue;
-          }
-          if (!r.ok) throw new Error(`HTTP ${r.status}`);
-          // Guide lu et analysé par petits morceaux, en rendant la main entre deux : d'un seul
-          // tenant, un guide de pays bloquait la TV 10 à 25 s.
-          const feed = async (bytes: Uint8Array) => {
-            for (let i = 0; i < bytes.length; i += EPG_FEED) {
-              w.epgFeed(bytes.subarray(i, i + EPG_FEED));
-              await (isTvDevice ? whenIdle(1500) : yieldToMain());
-            }
-          };
-          const reader = r.body && typeof r.body.getReader === "function" ? r.body.getReader() : null;
-          if (reader) for (let n = await reader.read(); !n.done && n.value; n = await reader.read()) await feed(n.value);
-          else await feed(new Uint8Array(await r.arrayBuffer()));
-          programmes += w.epgEnd();
-        } catch (e) {
-          w.epgAbort();
-          // fetch rejette sans détail quand le serveur n'autorise pas les autres sites (CORS).
-          const msg = e instanceof TypeError ? t("le serveur de ce guide n'autorise pas la lecture depuis un navigateur (il fonctionne dans l'application de bureau et sur TV)") : e instanceof Error ? e.message : String(e);
-          errors.push(`${url} : ${msg}`);
-        }
-      }
-      return { channels: 0, programmes, errors, missing };
-    },
-    async programmes(channels, from, to) {
-      return w.programmes(channels, from, to);
-    },
-    async catchupUrl(channel, start, stop) {
-      return w.catchupUrl(channel, start, stop, now()) ?? null;
-    },
-    async searchProgrammes() {
-      // Recherche dans le guide non disponible en version TV (mémoire limitée).
-      return [];
-    },
-    async vodByTmdb(ids) {
-      await flushVod();
-      return w.vodByTmdb(ids);
-    },
-    async vodQuery(q) {
-      await flushVod();
-      return w.vodQuery(q);
-    },
-    async vodFacets(kind, prefs, adult) {
-      await flushVod();
-      return w.vodFacets(kind, prefs, adult);
-    },
-    async vodSearch(text, field, prefs, adult, perKind) {
-      await flushVod();
-      return w.vodSearch(text, field, prefs, adult, perKind);
-    },
-    async vodDetail(id, keys) {
-      await flushVod();
-      const cached = details.get(id);
-      if (cached) return cached;
-      const item = w.vodItem(id);
-      if (!item) throw new Error(t("Contenu introuvable (source désactivée ?)"));
-      // Plusieurs sources pour ce contenu : si la première ne répond pas, la suivante prend le relais.
-      let d: VodDetail | null = null;
-      let firstError: unknown;
-      for (const copy of [item, ...(item.alternates ?? [])]) {
-        try {
-          // Une source qui tarde ne bloque pas la fiche quand d'autres copies existent.
-          d = item.alternates?.length
-            ? await Promise.race([sourceDetail(copy), new Promise<never>((_, no) => setTimeout(() => no(new Error(t("La source ne répond pas."))), 8000))])
-            : await sourceDetail(copy);
-          if (copy !== item) d = { ...d, item: { ...item, url: d.item.url ?? item.url } };
-          break;
-        } catch (e) {
-          firstError ??= e;
-        }
-      }
-      if (!d) throw firstError instanceof Error ? firstError : new Error(String(firstError));
-      const kind = item.kind;
-      const lang = keys.language ?? "fr-FR";
-      const tmdb = keys.tmdb?.trim();
-      if (tmdb && (kind === "movie" || kind === "series" || kind === "show")) {
-        const bearer = w.tmdbIsBearer(tmdb) ? tmdb : undefined;
-        let tmdbId = d.item.tmdbId;
-        if (!tmdbId) tmdbId = w.tmdbPick(await metaJson(w.tmdbSearchUrl(kind, d.item.title, d.item.year, tmdb, lang), bearer).catch(() => "{}"), d.item.title);
-        if (tmdbId) {
-          const text = await metaJson(w.tmdbDetailsUrl(kind, tmdbId, tmdb, lang), bearer).catch(() => null);
-          if (text) d = w.tmdbApply(d, text);
-        }
-      }
-      const omdb = keys.omdb?.trim();
-      if (omdb && d.item.imdbId) {
-        const text = await metaJson(w.omdbUrl(d.item.imdbId, omdb)).catch(() => null);
-        if (text) d = w.omdbApply(d, text);
-      }
-      w.vodEnrich(item.id, d);
-      if (details.size > 300) details.clear();
-      details.set(id, d);
-      return d;
-    },
-    async person(name, tmdbId, keys) {
-      await flushVod();
-      const items = w.vodWithPerson(name);
-      const view: Awaited<ReturnType<Backend["person"]>> = { name, items, credits: [] };
-      const tmdb = keys.tmdb?.trim();
-      if (!tmdb) return view;
-      const lang = keys.language ?? "fr-FR";
-      const bearer = w.tmdbIsBearer(tmdb) ? tmdb : undefined;
-      let pid = tmdbId;
-      if (!pid) {
-        const text = await metaJson(w.tmdbPersonSearchUrl(name, tmdb, lang), bearer).catch(() => null);
-        pid = text ? (JSON.parse(text).results?.[0]?.id as number | undefined) : undefined;
-      }
-      if (!pid) return view;
-      const text = await metaJson(w.tmdbPersonUrl(pid, tmdb, lang), bearer).catch(() => null);
-      if (!text) return view;
-      const info = w.tmdbPersonInfo(text);
-      for (const c of info.credits) {
-        const hit = w.vodMatchCredit(c.title, c.year, c.tmdbId, c.kind);
-        if (hit && !items.some((i) => i.id === hit.id)) items.push(hit);
-        view.credits.push({ ...c, availableId: hit?.id });
-      }
-      return { ...view, photo: info.photo, biography: info.biography, birthday: info.birthday, knownFor: info.knownFor, items };
-    },
-    async jellyfinLogin(server, username, password) {
-      const base = server.trim().replace(/\/+$/, "");
-      const r = await fetch(`${base}/Users/AuthenticateByName`, {
-        method: "POST",
-        headers: { Authorization: w.jellyfinAuthHeader(), "Content-Type": "application/json" },
-        body: JSON.stringify({ Username: username, Pw: password }),
-      }).catch(() => {
-        throw new Error(t("Serveur injoignable depuis le navigateur (vérifiez l'adresse et l'autorisation CORS du serveur)."));
-      });
-      if (r.status === 401) throw new Error("Identifiant ou mot de passe incorrect.");
-      if (!r.ok) throw new Error(t("Le serveur a répondu {status}", { status: r.status }));
-      const j = await r.json().catch(() => {
-        throw new Error("Ce serveur ne semble pas être Jellyfin ou Emby.");
-      });
-      return { server: base, userId: j.User?.Id, token: j.AccessToken, serverName: j.ServerName ?? j.User?.ServerName };
-    },
-    // Enregistrement impossible depuis un navigateur ou une TV (pas d'accès disque).
-    async recList() {
-      return [];
-    },
-    async recSchedule() {
-      throw new Error("L'enregistrement n'est disponible que sur l'application de bureau ou Android.");
-    },
-    async recCancel() {},
-    async probeStream(s, timeoutMs) {
-      // Le navigateur ne fixe ni User-Agent ni Referer : le test reflète ce que le lecteur obtiendra.
-      // Pas d'en-tête Range (requête préliminaire CORS refusée par bien des serveurs) : seul le premier bloc est lu.
-      const started = performance.now();
-      // Chromium < 66 (TV Samsung 2018) : pas d'AbortController, le délai est tenu par une course.
-      const ctrl = newAbortController();
-      let late = false;
-      let timer = 0;
-      const deadline = new Promise<never>((_, reject) => {
-        timer = window.setTimeout(() => {
-          late = true;
-          ctrl?.abort();
-          reject(new Error("timeout"));
-        }, timeoutMs);
-      });
-      deadline.catch(() => undefined);
-      try {
-        const r = await Promise.race([fetch(s.url, { signal: ctrl?.signal, cache: "no-store" }), deadline]);
-        if (!r.ok) return { ok: false, ms: performance.now() - started, error: `HTTP ${r.status}` };
-        const reader = r.body?.getReader();
-        const first = reader ? (await Promise.race([reader.read(), deadline])).value : new Uint8Array(await Promise.race([r.arrayBuffer(), deadline]));
-        reader?.cancel().catch(() => undefined);
-        const ms = performance.now() - started;
-        const playlist = (r.headers.get("content-type") ?? "").includes("mpegurl") || /\.m3u8($|\?)/i.test(s.url);
-        if (!first?.length) return { ok: false, ms, error: "réponse vide" };
-        if (playlist && !new TextDecoder().decode(first.slice(0, 512)).includes("#EXTM3U")) return { ok: false, ms, error: "réponse qui n'est pas une playlist" };
-        return { ok: true, ms };
-      } catch (e) {
-        return { ok: false, ms: performance.now() - started, error: late ? "trop lent" : "inaccessible depuis le navigateur" };
-      } finally {
-        clearTimeout(timer);
-      }
-    },
-    // Reprise entre appareils : la TV ne peut pas écouter, elle envoie et interroge un appareil natif.
-    async handoffSend(code, host, port, payload) {
-      const nonce = new Uint8Array(12);
-      crypto.getRandomValues(nonce);
-      const body = w.handoffSeal(code, JSON.stringify(payload), nonce);
-      const r = await fetch(`${handoffBase(host, port)}/myiptv-handoff/play`, { method: "POST", body, headers: { "Content-Type": "application/octet-stream" } }).catch(() => {
-        throw new Error(t("Appareil injoignable : vérifiez l'adresse et que les deux appareils sont sur le même réseau."));
-      });
-      if (r.status === 403) throw new Error(t("Code du foyer différent sur cet appareil."));
-      if (r.status === 503) throw new Error(t("Réception désactivée sur cet appareil."));
-      if (!r.ok) throw new Error(t("L'appareil a répondu {status}.", { status: r.status }));
-    },
-    async handoffFetch(code, host, port) {
-      const r = await fetch(`${handoffBase(host, port)}/myiptv-handoff/now`, { cache: "no-store" }).catch(() => {
-        throw new Error(t("Appareil injoignable : vérifiez l'adresse et que les deux appareils sont sur le même réseau."));
-      });
-      if (r.status === 204) return null;
-      if (r.status === 503) throw new Error(t("Réception désactivée sur cet appareil."));
-      if (!r.ok) throw new Error(t("L'appareil a répondu {status}.", { status: r.status }));
-      return w.handoffReceive(code, new Uint8Array(await r.arrayBuffer()), Math.floor(Date.now() / 1000));
-    },
-    async shareFetch(address, code) {
-      let base = address.trim().replace(/\/+$/, "");
-      if (!/^https?:\/\//.test(base)) base = `http://${base}`;
-      if (!/:\d+$/.test(base)) base += `:${SHARE_PORT}`;
-      const r = await fetch(`${base}/myiptv-share/${w.shareId(code)}`, { cache: "no-store" }).catch(() => {
-        throw new Error(
-          location.protocol === "https:"
-            ? t("Le navigateur bloque l'accès aux appareils du réseau depuis une page sécurisée : utilisez l'application ou la version TV.")
-            : t("Appareil injoignable : vérifiez l'adresse et que les deux appareils sont sur le même réseau."),
-        );
-      });
-      if (r.status === 404) throw new Error("Code incorrect.");
-      if (r.status === 410) throw new Error(t("Ce partage est terminé ou a expiré."));
-      if (!r.ok) throw new Error(t("L'appareil a répondu {status}.", { status: r.status }));
-      return w.shareOpen(code, new Uint8Array(await r.arrayBuffer()));
-    },
-    async recInfo() {
-      return null;
-    },
-    async play(req): Promise<PlayInfo> {
-      // Directs YouTube : lecteur intégré quand l'identifiant est dans l'adresse,
-      // sinon lien d'ouverture (la version web ne peut pas lire la page de la chaîne).
-      if (w.isYoutube(req.url)) return { url: w.youtubeEmbed(req.url) ?? req.url, kind: "youtube", timeshift: false };
-      return { url: req.url, kind: guessKind(req.url), timeshift: false };
-    },
-    async openStream(s): Promise<PlayInfo> {
-      if (w.isYoutube(s.url)) throw new Error("Les directs YouTube ne s'affichent pas en multivue.");
-      return { url: s.url, kind: guessKind(s.url), timeshift: false };
-    },
-    async stop() {},
-  };
-}
-
-function handoffBase(host: string, port: number): string {
-  return host.includes(":") && !host.startsWith("[") ? `http://[${host}]:${port}` : `http://${host}:${port}`;
+  return inThread();
 }

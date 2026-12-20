@@ -1,25 +1,35 @@
-import type { Channel, VodItem } from "../types";
+import type { Channel } from "../types";
 
 /**
- * Résultats analysés des sources (version web et TV), rangés dans IndexedDB : au lancement les
- * chaînes s'affichent depuis ce cache, sans retélécharger ni réanalyser des centaines de listes ;
- * elles sont actualisées ensuite, en arrière-plan. L'application native a son propre cache disque.
+ * Cache de la version web et TV, rangé dans IndexedDB par le cœur (Web Worker) : résultats
+ * analysés des sources (au lancement les chaînes et les films s'affichent sans retélécharger ni
+ * réanalyser des centaines de listes) et guide des programmes de la fenêtre utile. L'application
+ * native a son propre cache disque.
  *
- * Le stockage d'une TV Samsung 2018 est plafonné à ~7,5 Mo pour toute l'application : chaque
- * source est rangée en une seule chaîne JSON compacte (colonnes au lieu d'objets, identifiants
- * sans le préfixe de la source, chaînes partagées désignées par leur clé) encodée en UTF-8 ; les
- * catalogues volumineux sont gardés sans leurs résumés, et une actualisation sans changement
- * n'écrit que sa date, à part : la source n'est pas réécrite.
+ * Le stockage d'une TV Samsung 2018 est plafonné à ~5,7 Mo pour toute l'application : chaque
+ * source est rangée en JSON compact (colonnes au lieu d'objets, identifiants sans le préfixe de
+ * la source, chaînes partagées désignées par leur clé) encodé en UTF-8 puis compressé (gzip,
+ * quatre à six fois moins de place). Une actualisation sans changement n'écrit que sa date, à
+ * part. Le guide est rangé à part et passe après les sources : il est évincé le premier.
  */
 const DB = "myiptv-cache3";
 /** Formats précédents, abandonnés : trop volumineux pour le quota des TV. */
 const OLD_DBS = ["myiptv-sources", "myiptv-cache"];
 const STORE = "results";
-/** Changer ce numéro invalide les caches d'un format précédent. */
-export const CACHE_FORMAT = 3;
-/** Catalogue (films, radios…) au-delà duquel il n'est pas gardé (caractères JSON). */
-const MAX_VOD_CHARS = 1_000_000;
+const GUIDE = "guide";
+/** Format des enregistrements : 3 = JSON en UTF-8, 4 = idem compressé (gzip), films à part. */
+export const CACHE_FORMAT = 4;
+const PLAIN_FORMAT = 3;
+/** Catalogue (films, radios…) au-delà duquel il est gardé sans résumés, puis plus du tout (caractères JSON). */
+const MAX_VOD_CHARS = 1_500_000;
+const MAX_VOD_CHARS_NO_PLOT = 4_000_000;
 
+export interface Codec {
+  gzip(bytes: Uint8Array): Uint8Array;
+  gunzip(bytes: Uint8Array): Uint8Array;
+}
+
+/** Source relue du cache : les films restent en texte JSON (transmis tel quel au cœur). */
 export interface CachedSource {
   /** Signature de la configuration de la source au moment du chargement. */
   signature: string;
@@ -31,9 +41,11 @@ export interface CachedSource {
   epgUrls: string[];
   /** Clés (identifiant sans la source) des chaînes fournies par une autre liste iptv-org. */
   sharedKeys: string[];
-  /** Films, séries, radios, livres audio… de la source. */
-  vod?: VodItem[];
+  /** Films, séries, radios, livres audio… de la source, en JSON. */
+  vodJson?: string;
   vodCounts?: Record<string, number>;
+  /** Enregistré dans un format précédent : à réécrire compressé. */
+  old?: boolean;
 }
 
 interface MetaEntry {
@@ -41,6 +53,38 @@ interface MetaEntry {
   at: number;
   hash?: string;
 }
+
+/** Enregistrement d'une source. */
+interface Row {
+  f: number;
+  sig: string;
+  at: number;
+  hash?: string;
+  /** Chaînes, guides annoncés, clés partagées, nombres de contenus (JSON en UTF-8, gzip au format 4). */
+  d: Uint8Array;
+  /** Films (JSON en UTF-8 compressé), format 4. */
+  v?: Uint8Array;
+}
+
+/** Guide des programmes exporté par le cœur (gzip), avec ce qui permet de le savoir à jour. */
+export interface GuideEntry {
+  /** Adresses des guides lus, dans l'ordre. */
+  urls: string[];
+  /** Empreinte de chaque guide (ETag, date ou taille annoncées par le serveur). */
+  prints: string[];
+  at: number;
+  from: number;
+  to: number;
+  programmes: number;
+  data: Uint8Array;
+}
+
+/** Date d'une actualisation sans changement, rangée à part : la source n'est pas réécrite. */
+const AT = "at:";
+const GUIDE_KEY = "current";
+
+const encoder = typeof TextEncoder === "function" ? new TextEncoder() : null;
+const decoder = typeof TextDecoder === "function" ? new TextDecoder() : null;
 
 let db: Promise<IDBDatabase> | null = null;
 
@@ -52,8 +96,12 @@ function open(): Promise<IDBDatabase> {
       } catch {
         /* rien à libérer */
       }
-    const req = indexedDB.open(DB, 1);
-    req.onupgradeneeded = () => req.result.createObjectStore(STORE);
+    const req = indexedDB.open(DB, 2);
+    req.onupgradeneeded = () => {
+      const d = req.result;
+      if (!d.objectStoreNames.contains(STORE)) d.createObjectStore(STORE);
+      if (!d.objectStoreNames.contains(GUIDE)) d.createObjectStore(GUIDE);
+    };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   }).catch((e) => {
@@ -87,42 +135,45 @@ export function unpackChannels(p: { k: string[]; r: unknown[][] }, sourceId: str
   });
 }
 
-/** Enregistrement d'une source : contenu en JSON encodé en UTF-8 (moitié moins de place qu'une
- * chaîne JavaScript dès qu'un nom contient un caractère non latin). */
-interface Row {
-  f: number;
-  sig: string;
-  at: number;
-  hash?: string;
-  d: Uint8Array;
+function getAll(store: string): Promise<{ keys: IDBValidKey[]; values: unknown[] }> {
+  return open().then(
+    (d) =>
+      new Promise((resolve, reject) => {
+        const tx = d.transaction(store, "readonly");
+        const s = tx.objectStore(store);
+        const keys = s.getAllKeys();
+        const values = s.getAll();
+        tx.oncomplete = () => resolve({ keys: keys.result as IDBValidKey[], values: values.result as unknown[] });
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error);
+      }),
+  );
 }
-/** Date d'une actualisation sans changement, rangée à part : la source n'est pas réécrite. */
-const AT = "at:";
 
-const encoder = typeof TextEncoder === "function" ? new TextEncoder() : null;
-const decoder = typeof TextDecoder === "function" ? new TextDecoder() : null;
-
-/** Tout le cache : une seule lecture, bien plus rapide qu'une requête par source sur TV. */
-export async function readCache(): Promise<Map<string, CachedSource>> {
-  const d = await open();
-  const raw = await new Promise<{ keys: IDBValidKey[]; values: unknown[] }>((resolve, reject) => {
-    const tx = d.transaction(STORE, "readonly");
-    const store = tx.objectStore(STORE);
-    const keys = store.getAllKeys();
-    const values = store.getAll();
-    tx.oncomplete = () => resolve({ keys: keys.result as IDBValidKey[], values: values.result as unknown[] });
-    tx.onerror = () => reject(tx.error);
-    tx.onabort = () => reject(tx.error);
-  });
+/**
+ * Tout le cache des sources : une seule lecture, bien plus rapide qu'une requête par source sur
+ * TV. Seules les sources de `wanted` (identifiant -> signature attendue) sont décodées ; les
+ * enregistrements des sources qui ne sont plus configurées sont renvoyés dans `unknown`.
+ */
+export async function readCache(codec: Codec, wanted: Map<string, string>, configured: Set<string>): Promise<{ sources: Map<string, CachedSource>; unknown: string[] }> {
+  const raw = await getAll(STORE);
   const dates = new Map<string, MetaEntry>();
   raw.keys.forEach((k, j) => String(k).startsWith(AT) && dates.set(String(k).slice(AT.length), raw.values[j] as MetaEntry));
   const out = new Map<string, CachedSource>();
+  const unknown: string[] = [];
   raw.keys.forEach((k, j) => {
     const id = String(k);
+    if (id.startsWith(AT)) return;
+    if (!configured.has(id)) {
+      unknown.push(id);
+      return;
+    }
     const row = raw.values[j] as Row;
-    if (id.startsWith(AT) || row?.f !== CACHE_FORMAT || !decoder) return;
+    const sig = wanted.get(id);
+    if (sig === undefined || (row?.f !== CACHE_FORMAT && row?.f !== PLAIN_FORMAT) || row.sig !== sig || !decoder) return;
     try {
-      const p = JSON.parse(decoder.decode(row.d));
+      const old = row.f === PLAIN_FORMAT;
+      const p = JSON.parse(decoder.decode(old ? row.d : codec.gunzip(row.d)));
       const later = dates.get(id);
       const fresh = later && later.sig === row.sig && later.at > row.at ? later : null;
       out.set(id, {
@@ -132,22 +183,23 @@ export async function readCache(): Promise<Map<string, CachedSource>> {
         channels: unpackChannels(p.c, id),
         epgUrls: p.e ?? [],
         sharedKeys: p.s ? (p.s as string).split("\n") : [],
-        vod: p.v ?? undefined,
+        vodJson: row.v ? decoder.decode(codec.gunzip(row.v)) : p.v ? JSON.stringify(p.v) : undefined,
         vodCounts: p.vc,
+        old,
       });
     } catch {
       /* enregistrement illisible : la source sera rechargée */
     }
   });
-  return out;
+  return { sources: out, unknown };
 }
 
-function write(fn: (s: IDBObjectStore) => void): Promise<void> {
+function write(store: string, fn: (s: IDBObjectStore) => void): Promise<void> {
   return open().then(
     (d) =>
       new Promise<void>((resolve, reject) => {
-        const tx = d.transaction(STORE, "readwrite");
-        fn(tx.objectStore(STORE));
+        const tx = d.transaction(store, "readwrite");
+        fn(tx.objectStore(store));
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
         tx.onabort = () => reject(tx.error);
@@ -155,21 +207,82 @@ function write(fn: (s: IDBObjectStore) => void): Promise<void> {
   );
 }
 
-/** Range le résultat d'une source ; `content: false` ne met à jour que sa date (contenu inchangé). */
-export function putCache(id: string, value: CachedSource, content = true): Promise<void> {
-  if (!encoder) return Promise.resolve();
-  if (!content) return write((s) => s.put({ sig: value.signature, at: value.fetchedAt, hash: value.hash } as MetaEntry, AT + id)).catch(() => undefined);
-  let vodText = value.vod?.length ? JSON.stringify(value.vod) : "null";
-  // Catalogue volumineux : gardé sans les résumés (la fiche les relit à la source), ou pas du
-  // tout s'il dépasse encore (rechargé alors à chaque lancement).
-  if (vodText.length > MAX_VOD_CHARS) vodText = JSON.stringify(value.vod!.map(({ plot: _p, ...i }) => i));
-  if (vodText.length > MAX_VOD_CHARS) return deleteCache([id]);
-  const text = `{"c":${JSON.stringify(packChannels(value.channels))},"e":${JSON.stringify(value.epgUrls)},"s":${JSON.stringify(value.sharedKeys.join("\n"))},"v":${vodText},"vc":${JSON.stringify(value.vodCounts ?? {})}}`;
-  const row: Row = { f: CACHE_FORMAT, sig: value.signature, at: value.fetchedAt, hash: value.hash, d: encoder.encode(text) };
-  return write((s) => (s.put(row, id), s.delete(AT + id))).catch(() => undefined);
+/** Ce qu'il faut pour ranger une source. */
+export interface SourceToCache {
+  signature: string;
+  fetchedAt: number;
+  hash?: string;
+  channels: Channel[];
+  epgUrls: string[];
+  sharedKeys: string[];
+  vodJson?: string;
+  vodCounts?: Record<string, number>;
+}
+
+/** Catalogue à ranger : sans les résumés s'il est volumineux (la fiche les relit à la source). */
+export function vodForCache(items: { plot?: string }[] | undefined): string | undefined {
+  if (!items?.length) return undefined;
+  let text = JSON.stringify(items);
+  if (text.length > MAX_VOD_CHARS) text = JSON.stringify(items.map(({ plot: _p, ...i }) => i));
+  return text.length > MAX_VOD_CHARS_NO_PLOT ? undefined : text;
+}
+
+/** Range le résultat d'une source ; renvoie la place occupée (octets), 0 en cas d'échec. */
+export async function putCache(codec: Codec, id: string, value: SourceToCache): Promise<number> {
+  if (!encoder) return 0;
+  const text = `{"c":${JSON.stringify(packChannels(value.channels))},"e":${JSON.stringify(value.epgUrls)},"s":${JSON.stringify(value.sharedKeys.join("\n"))},"vc":${JSON.stringify(value.vodCounts ?? {})}}`;
+  const row: Row = { f: CACHE_FORMAT, sig: value.signature, at: value.fetchedAt, hash: value.hash, d: codec.gzip(encoder.encode(text)) };
+  if (value.vodJson) row.v = codec.gzip(encoder.encode(value.vodJson));
+  try {
+    await write(STORE, (s) => (s.put(row, id), s.delete(AT + id)));
+    return row.d.byteLength + (row.v?.byteLength ?? 0);
+  } catch {
+    return 0;
+  }
+}
+
+/** Actualisation sans changement : seule la date est écrite. */
+export function touchCache(id: string, sig: string, at: number, hash?: string): Promise<void> {
+  return write(STORE, (s) => s.put({ sig, at, hash } as MetaEntry, AT + id)).catch(() => undefined);
 }
 
 export function deleteCache(ids: string[]): Promise<void> {
   if (!ids.length) return Promise.resolve();
-  return write((s) => ids.forEach((id) => (s.delete(id), s.delete(AT + id)))).catch(() => undefined);
+  return write(STORE, (s) => ids.forEach((id) => (s.delete(id), s.delete(AT + id)))).catch(() => undefined);
+}
+
+export async function readGuide(): Promise<GuideEntry | null> {
+  const raw = await getAll(GUIDE).catch(() => null);
+  const i = raw ? raw.keys.indexOf(GUIDE_KEY) : -1;
+  return raw && i >= 0 ? (raw.values[i] as GuideEntry) : null;
+}
+
+/** Range le guide ; renvoie faux si la place manque (il est alors relu au lancement suivant). */
+export function putGuide(g: GuideEntry): Promise<boolean> {
+  return write(GUIDE, (s) => s.put(g, GUIDE_KEY)).then(
+    () => true,
+    () => false,
+  );
+}
+
+export function deleteGuide(): Promise<void> {
+  return write(GUIDE, (s) => s.delete(GUIDE_KEY)).catch(() => undefined);
+}
+
+/** Place occupée par le cache (octets) : sources et guide. */
+export async function cacheUsage(): Promise<{ sources: number; guide: number }> {
+  let sources = 0;
+  const raw = await getAll(STORE).catch(() => null);
+  raw?.values.forEach((v) => {
+    const r = v as Row;
+    sources += r?.d ? r.d.byteLength + (r.v?.byteLength ?? 0) + 64 : 64;
+  });
+  const g = await readGuide();
+  return { sources, guide: g?.data.byteLength ?? 0 };
+}
+
+/** Vide tout le cache (données retéléchargeables seulement : la configuration est ailleurs). */
+export async function clearCache(): Promise<void> {
+  await write(STORE, (s) => s.clear()).catch(() => undefined);
+  await write(GUIDE, (s) => s.clear()).catch(() => undefined);
 }

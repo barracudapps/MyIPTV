@@ -41,6 +41,9 @@ export function createNativeBackend(): Backend {
     },
     sysStats: () => invoke("sys_stats"),
     storageUsage: () => invoke("storage_usage"),
+    cacheUsage: () =>
+      invoke<{ sources: number; guides: number; metadata: number; updates: number }>("storage_usage").then((u) => ({ sources: u.sources, guides: u.guides, other: u.metadata + u.updates })),
+    clearCache: () => invoke("clear_cache"),
     handoff: {
       start: (code, name, deviceId) => invoke("handoff_start", { code, name, deviceId }),
       stop: () => invoke("handoff_stop"),
