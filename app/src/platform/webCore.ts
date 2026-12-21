@@ -139,9 +139,7 @@ const GUIDE_MAX_BYTES = 1_200_000;
  * sources ne sont plus rangées (rechargées au lancement suivant) ; le guide passe après elles.
  */
 const TV_CACHE_BUDGET = 4_500_000;
-/** Lecture complète d'un catalogue Xtream : pas plus d'une fois toutes les 30 min (redémarrages)… */
-const XTREAM_MIN_GAP_MS = 30 * 60 * 1000;
-/** … et, catalogue déjà en mémoire, une actualisation au plus par 24 h. */
+/** Catalogue Xtream déjà en mémoire : une actualisation au plus par 24 h. */
 const XTREAM_REFRESH_MS = 24 * 3600 * 1000;
 
 export function createWebCore(w: Wasm, env: CoreEnv): Backend {
@@ -225,8 +223,8 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
    * Films et séries d'un compte Xtream : la liste complète de chaque section en une requête,
    * lue en flux et analysée par lots de 400 fiches (jamais le document entier en mémoire),
    * puis rangée en colonnes compactes. Quatre requêtes par lecture, au lieu d'une par catégorie
-   * (des centaines d'affilée déclenchaient la protection anti-abus du serveur). Une lecture au
-   * plus toutes les 30 min, même après un redémarrage, et une lecture de fond au plus par 24 h.
+   * (des centaines d'affilée déclenchaient la protection anti-abus du serveur). Lu à chaque
+   * démarrage (le catalogue ne tient pas dans le stockage d'une TV), actualisé au plus par 24 h.
    */
   async function ingestXtreamNow(source: Extract<Parameters<Backend["loadSource"]>[0], { kind: "xtream" }>) {
     const sid = source.id;
@@ -236,7 +234,9 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
     const last = await readStamp("xtream:" + sid).catch(() => 0);
     const empty = !catalog.counts(sid).movie && !catalog.counts(sid).series;
     const age = Date.now() - last;
-    if (age < XTREAM_MIN_GAP_MS || (!empty && age < XTREAM_REFRESH_MS)) {
+    // Démarrage sans catalogue : toujours lu. Catalogue déjà en mémoire : actualisé au plus une
+    // fois par 24 h (jamais l'utilisateur sans ses films, jamais de lectures en rafale).
+    if (!empty && age < XTREAM_REFRESH_MS) {
       note(`catalogue: dernière lecture il y a ${Math.round(age / 60000)} min, pas de nouvelle lecture`);
       return;
     }

@@ -135,6 +135,22 @@ function sourceSignature(s: Source): string {
   return JSON.stringify(r);
 }
 
+/** Langues des directs Xtream gardés sur TV : réglage, sinon langues des profils. */
+function liveLanguages(): string[] {
+  const st = useSettings.getState();
+  return st.playback.liveLanguages?.length ? st.playback.liveLanguages : [...new Set(st.profiles.flatMap((p) => p.languages))];
+}
+
+/** Recharge les comptes Xtream (langues des directs changées) ; les autres sources restent. */
+export function reloadXtream() {
+  const ids = new Set(useSettings.getState().sources.filter((s) => s.kind === "xtream").map((s) => s.id));
+  for (const id of ids) {
+    const r = loaded.get(id);
+    if (r) (loaded.delete(id), release(r));
+  }
+  void useLibrary.getState().loadAll();
+}
+
 const iptvOrg = (s: Source) => s.kind === "m3uUrl" && isIptvOrgList(s.url);
 const iptvSub = (s: Source) => s.kind === "m3uUrl" && isIptvOrgSubList(s.url);
 
@@ -386,7 +402,7 @@ export const useLibrary = create<LibraryState>()((set, get) => ({
                     task.update({ detail: `${src.name} · ${plural(list.length, "{n} chaîne", "{n} chaînes")}${p.total ? ` (${Math.round((p.done / p.total) * 100)} %)` : ""}` });
                     publishSoon();
                   },
-              web ? { iptvOrg: iptvOrg(src), signature: sourceSignature(src), hash: refresh ? before?.hash : undefined, languages: [...new Set(useSettings.getState().profiles.flatMap((p) => p.languages))] } : { known, hash: refresh ? before?.hash : undefined },
+              web ? { iptvOrg: iptvOrg(src), signature: sourceSignature(src), hash: refresh ? before?.hash : undefined, languages: liveLanguages() } : { known, hash: refresh ? before?.hash : undefined },
             );
             if (!current()) return;
             adoptBaseNames(r.channels);

@@ -1,3 +1,5 @@
+import { reloadXtream } from "../store/library";
+import { LANGUAGES } from "../lib/languages";
 import { CacheSettings } from "./CacheSettings";
 import { BufferChoice } from "./BufferChoice";
 import { isTvDevice } from "../lib/compat";
@@ -401,7 +403,37 @@ function ChannelPicker({ title, exclude, onPick, onClose }: { title: string; exc
   );
 }
 
+/**
+ * TV : langues des catégories de directs Xtream chargées. Un compte peut compter des dizaines
+ * de milliers de directs : tous, ils ralentissent la TV ; par défaut, les langues des profils.
+ */
+function LiveLanguages() {
+  const pb = useSettings((s) => s.playback);
+  const profileLangs = useSettings((s) => [...new Set(s.profiles.flatMap((p) => p.languages))].join(","));
+  const chosen = pb.liveLanguages?.length ? pb.liveLanguages : profileLangs.split(",").filter(Boolean);
+  const toggle = (code: string) => {
+    const next = chosen.includes(code) ? chosen.filter((c) => c !== code) : [...chosen, code];
+    if (!next.length) return;
+    useSettings.getState().setPlayback({ liveLanguages: next });
+    reloadXtream();
+  };
+  return (
+    <div className="setting-block">
+      <strong>{t("Langues des chaînes en direct")}</strong>
+      <p className="dim small">{t("Comptes Xtream : seules les catégories de directs dans ces langues (ou sans langue repérée) sont chargées sur cette TV. Trop de chaînes peut ralentir la TV.")}</p>
+      <div className="chips wrap">
+        {LANGUAGES.map((l) => (
+          <button key={l.code} type="button" className={`chip ${chosen.includes(l.code) ? "on" : ""}`} aria-pressed={chosen.includes(l.code)} onClick={() => toggle(l.code)}>
+            {l.flag} {t(l.name)}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function PlaybackSettings() {
+  const hasXtream = useSettings((s) => s.sources.some((x) => x.kind === "xtream" && x.enabled));
   const pb = useSettings((s) => s.playback);
   const testMode = useSettings((s) => s.testMode);
   const isAdmin = useActiveProfile()?.kind === "admin";
@@ -455,6 +487,7 @@ function PlaybackSettings() {
         checked={isTvDevice ? pb.preview === true : pb.preview !== false}
         onChange={(v) => set({ preview: v })}
       />
+      {isTvDevice && hasXtream && <LiveLanguages />}
       <Toggle label={t("Reprendre la dernière chaîne au démarrage")} checked={pb.resumeLastChannel} onChange={(v) => set({ resumeLastChannel: v })} />
       <Toggle label={t("Mini-lecteur automatique")} hint={t("La vidéo continue en petit quand vous allez sur le guide, la recherche ou les réglages.")} checked={pb.autoMiniPlayer} onChange={(v) => set({ autoMiniPlayer: v })} />
       <HistorySettings />

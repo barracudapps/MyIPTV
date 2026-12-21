@@ -39,6 +39,8 @@ export interface PlaybackSettings {
   hacker?: boolean;
   /** Aperçu muet d'une chaîne ou d'une bande-annonce au survol / au focus (absent = activé). */
   preview?: boolean;
+  /** TV : langues des catégories de directs Xtream chargées (absent : langues des profils). */
+  liveLanguages?: string[];
 }
 
 export interface MetaSettings {

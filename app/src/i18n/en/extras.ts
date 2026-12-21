@@ -91,6 +91,8 @@ const EN: Record<string, string> = {
   "Restent intacts : la configuration, les sources, les profils, les favoris et la progression de lecture.": "Kept as is: settings, sources, profiles, favourites and playback progress.",
   "Cache vidé : les listes et le guide seront retéléchargés au prochain lancement.": "Cache cleared: lists and the guide will be downloaded again at the next launch.",
   "Session Jellyfin expirée : reconnectez-vous à ce serveur dans Sources.": "Jellyfin session expired: sign in to this server again in Sources.",
+  "Langues des chaînes en direct": "Live channel languages",
+  "Comptes Xtream : seules les catégories de directs dans ces langues (ou sans langue repérée) sont chargées sur cette TV. Trop de chaînes peut ralentir la TV.": "Xtream accounts: only live categories in these languages (or with no detected language) are loaded on this TV. Too many channels can slow the TV down.",
 };
 
 export default EN;
