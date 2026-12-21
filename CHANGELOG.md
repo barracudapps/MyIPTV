@@ -4,6 +4,14 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), ver
 
 ## [Non publié]
 
+## [0.10.1] - 2026-12-21
+
+### Corrigé
+- Version web et TV : une relance peu après la précédente ne laisse plus sans les films du compte Xtream. Au démarrage, le catalogue est toujours relu (quatre à six requêtes) ; déjà en mémoire, il n'est actualisé qu'une fois par jour.
+
+### Ajouté
+- TV : Réglages › Lecture › « Langues des chaînes en direct », pour charger les directs Xtream d'autres langues que celles des profils (trop de chaînes peut ralentir la TV).
+
 ## [0.10.0] - 2026-12-21
 
 ### Ajouté
