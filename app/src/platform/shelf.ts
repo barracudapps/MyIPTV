@@ -75,6 +75,9 @@ export class Shelf {
   private tmdb: number[] = [];
   private ext: number[] = [];
   private readonly byNum = new Map<number, number>();
+  /** Copies d'un même contenu (même titre, même année) regroupées sous une ligne, comme le cœur. */
+  private readonly byTitle = new Map<string, number[]>();
+  private readonly alts = new Map<number, { n: number; ext: number }[]>();
   private readonly cats = new Dict<string>();
   private readonly langs = new Dict<string[]>();
   private readonly genres = new Dict<string[]>();
@@ -108,6 +111,21 @@ export class Shelf {
         this.ref = base;
       }
       const ext = ref?.container ?? "";
+      const key = fold(it.title);
+      const same = key ? this.byTitle.get(key)?.find((r) => this.adult[r] === !!it.adult && (!this.year[r] || !it.year || this.year[r] === it.year)) : undefined;
+      if (same !== undefined) {
+        // Autre copie (qualité, langue) : gardée comme repli de lecture de la première.
+        const list = this.alts.get(same) ?? [];
+        list.push({ n, ext: this.exts.id(ext) });
+        this.alts.set(same, list);
+        this.byNum.set(n, same);
+        continue;
+      }
+      if (key) {
+        const rows = this.byTitle.get(key);
+        if (rows) rows.push(this.num.length);
+        else this.byTitle.set(key, [this.num.length]);
+      }
       if (this.urlPrefix === null && it.url) {
         const tail = `${n}${ext ? "." + ext : ""}`;
         if (it.url.endsWith(tail)) this.urlPrefix = it.url.slice(0, it.url.length - tail.length);
@@ -148,6 +166,15 @@ export class Shelf {
     if (this.tmdb[r]) it.tmdbId = this.tmdb[r];
     if (this.kind !== "series" && this.urlPrefix !== null) it.url = `${this.urlPrefix}${n}${ext ? "." + ext : ""}`;
     if (this.ref) it.sourceRef = { ...this.ref, id: n, container: ext || undefined } as unknown as VodItem["sourceRef"];
+    const alts = this.alts.get(r);
+    if (alts?.length)
+      it.alternates = alts.map((a) => {
+        const e = this.exts.list[a.ext];
+        const copy: VodItem = { id: this.prefix + a.n, sourceId: this.sourceId, kind: this.kind, title: it.title, rawName: it.title };
+        if (this.kind !== "series" && this.urlPrefix !== null) copy.url = `${this.urlPrefix}${a.n}${e ? "." + e : ""}`;
+        if (this.ref) copy.sourceRef = { ...this.ref, id: a.n, container: e || undefined } as unknown as VodItem["sourceRef"];
+        return copy;
+      });
     return it;
   }
 

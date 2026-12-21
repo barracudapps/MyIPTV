@@ -15,6 +15,17 @@ const fakeCore = {
 const xt = (n: number): VodItem => ({ id: `xt:m${n}`, sourceId: "xt", kind: "movie", title: `Xtream ${n}`, rawName: `Xtream ${n}`, added: n, category: "FR| Action", url: `http://h/movie/u/p/${n}.mp4`, sourceRef: { type: "xtream", server: "http://h", username: "u", password: "p", id: n, container: "mp4" } as unknown as VodItem["sourceRef"] });
 
 describe("catalogue fusionné", () => {
+  it("regroupe les copies d'un même film, gardées en repli", () => {
+    const c = new VodCatalog(fakeCore);
+    const a = xt(20);
+    const b = { ...xt(21), title: "Xtream 20" };
+    c.shelf("xt", "movie").add([a, b]);
+    expect(c.counts("xt")).toEqual({ movie: 1 });
+    const it = c.item("xt:m21")!;
+    expect(it.id).toBe("xt:m20");
+    expect(it.alternates?.map((x) => x.url)).toEqual(["http://h/movie/u/p/21.mp4"]);
+  });
+
   it("fusionne le cœur et le catalogue compact dans l'ordre, page par page", () => {
     const c = new VodCatalog(fakeCore);
     c.shelf("xt", "movie").add([2, 4, 6, 4].map(xt));
