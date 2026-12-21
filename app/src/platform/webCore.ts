@@ -149,7 +149,7 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
    */
   const MAX_ARCHIVE_ROWS = HAS_WASM || env.worker ? Infinity : 800;
   /** Octets de guide (souvent compressés) transmis au cœur d'un seul tenant. */
-  const EPG_FEED = HAS_WASM ? 256 * 1024 : env.worker ? 64 * 1024 : 16 * 1024;
+  const EPG_FEED = HAS_WASM ? 256 * 1024 : 16 * 1024;
   /** Pause entre deux tranches : les autres requêtes passent ; sur le fil de l'interface, les touches. */
   const pause = (): Promise<void> => (env.worker || !env.tv ? yieldToMain() : whenIdle(1500));
   const codec: Codec = { gzip: (b) => w.gzip(b), gunzip: (b) => w.gunzip(b) };
@@ -176,7 +176,17 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
    * catégorie est analysée par le cœur puis rangée en colonnes compactes. Le total grandit au fil
    * de la lecture ; l'interface en est prévenue au plus toutes les 3 s.
    */
+  /** Lectures de catalogues Xtream en cours : le guide attend qu'elles soient finies. */
+  let activeIngests = 0;
   async function ingestXtream(source: Extract<Parameters<Backend["loadSource"]>[0], { kind: "xtream" }>) {
+    activeIngests++;
+    try {
+      await ingestXtreamNow(source);
+    } finally {
+      activeIngests--;
+    }
+  }
+  async function ingestXtreamNow(source: Extract<Parameters<Backend["loadSource"]>[0], { kind: "xtream" }>) {
     const sid = source.id;
     const gen = (ingesting.get(sid) ?? 0) + 1;
     ingesting.set(sid, gen);
@@ -533,6 +543,8 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
     }
   }
 
+  /** Lecture du guide en cours (la plus récente seule continue). */
+  let epgGen = 0;
   /** Guide repris du cache et ce qui l'identifie ; `null` : rien de repris. */
   let restored: GuideEntry | null = null;
   const guideWindow = (): [number, number] => {
@@ -680,6 +692,12 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
       if (purge) void deleteCache([id]);
     },
     async loadEpg(urls, force, onProgress) {
+      // Une nouvelle lecture du guide remplace la précédente (le cœur n'en lit qu'une à la fois).
+      const gen = ++epgGen;
+      const current = () => gen === epgGen;
+      // Le guide passe après les catalogues de films : il attend la fin de leur lecture.
+      while (activeIngests > 0 && current()) await new Promise((r) => setTimeout(r, 1000));
+      if (!current()) return { channels: 0, programmes: 0, errors: [] };
       const list = [...new Set(urls)];
       const [from, to] = guideWindow();
       // Guide repris du cache : relu seulement si un guide a changé, s'il expire ou s'il date.
@@ -715,6 +733,7 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
       const prints: string[] = [];
       let programmes = 0;
       for (const url of list) {
+        if (!current()) break;
         try {
           const r = await fetch(url);
           if (r.status === 404 || r.status === 410) {
@@ -728,6 +747,7 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
           // main entre deux (d'un seul tenant, un guide de pays bloquait la TV 10 à 25 s).
           const feed = async (bytes: Uint8Array) => {
             for (let i = 0; i < bytes.length; i += EPG_FEED) {
+              if (!current()) throw new Error("abandon");
               w.epgFeed(bytes.subarray(i, i + EPG_FEED));
               await pause();
             }
@@ -735,6 +755,7 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
           const reader = r.body && typeof r.body.getReader === "function" ? r.body.getReader() : null;
           if (reader) for (let n = await reader.read(); !n.done && n.value; n = await reader.read()) await feed(n.value);
           else await feed(new Uint8Array(await r.arrayBuffer()));
+          if (!current()) throw new Error("abandon");
           programmes += w.epgEnd();
           if (!staged) onProgress?.({ channels: 0, programmes, errors });
         } catch (e) {
@@ -744,6 +765,11 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
           const msg = e instanceof TypeError ? t("le serveur de ce guide n'autorise pas la lecture depuis un navigateur (il fonctionne dans l'application de bureau et sur TV)") : e instanceof Error ? e.message : String(e);
           errors.push(`${url} : ${msg}`);
         }
+      }
+      if (!current()) {
+        // Remplacée par une lecture plus récente : celle-ci n'écrit rien.
+        w.epgAbort();
+        return { channels: 0, programmes, errors, missing } as EpgStats;
       }
       if (staged) w.epgCommit();
       restored = null;
