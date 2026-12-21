@@ -119,7 +119,7 @@ export const channelKey = (id: string) => id.slice(id.indexOf(":") + 1);
 /** Chaînes en colonnes : noms des champs une fois, valeurs par chaîne. */
 export function packChannels(list: Channel[]): { k: string[]; r: unknown[][] } {
   const keys: string[] = [];
-  const seen = new Set<string>(["sourceId", "variants", "groupOrder"]);
+  const seen = new Set<string>(["sourceId", "variants", "groupOrder", "_b"]);
   for (const c of list) for (const k in c) if (!seen.has(k)) (seen.add(k), keys.push(k));
   const rows = list.map((c) => keys.map((k) => (k === "id" ? channelKey(c.id) : ((c as unknown as Record<string, unknown>)[k] ?? 0))));
   return { k: keys, r: rows };
@@ -294,6 +294,17 @@ export function putGuide(g: GuideEntry): Promise<boolean> {
   );
 }
 
+/** Petite date rangée à part (dernière lecture complète d'un catalogue Xtream…). */
+export async function readStamp(key: string): Promise<number> {
+  const raw = await getAll(GUIDE).catch(() => null);
+  const i = raw ? raw.keys.indexOf("stamp:" + key) : -1;
+  return raw && i >= 0 ? Number(raw.values[i]) || 0 : 0;
+}
+
+export function writeStamp(key: string, at: number): Promise<void> {
+  return write(GUIDE, (s) => s.put(at, "stamp:" + key)).catch(() => undefined);
+}
+
 export function deleteGuide(): Promise<void> {
   return write(GUIDE, (s) => s.delete(GUIDE_KEY)).catch(() => undefined);
 }
@@ -308,6 +319,7 @@ export async function cacheUsage(): Promise<{ sources: number; guide: number }> 
   });
   const g = await readGuide();
   return { sources, guide: g?.data.byteLength ?? 0 };
+  // (les dates de lecture rangées avec le guide sont négligeables)
 }
 
 /** Vide tout le cache (données retéléchargeables seulement : la configuration est ailleurs). */

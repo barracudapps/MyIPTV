@@ -90,6 +90,7 @@ const EN: Record<string, string> = {
   "Les listes analysées et le guide des programmes seront effacés, puis retéléchargés : le prochain lancement sera plus lent.": "Parsed lists and the programme guide will be deleted, then downloaded again: the next launch will be slower.",
   "Restent intacts : la configuration, les sources, les profils, les favoris et la progression de lecture.": "Kept as is: settings, sources, profiles, favourites and playback progress.",
   "Cache vidé : les listes et le guide seront retéléchargés au prochain lancement.": "Cache cleared: lists and the guide will be downloaded again at the next launch.",
+  "Session Jellyfin expirée : reconnectez-vous à ce serveur dans Sources.": "Jellyfin session expired: sign in to this server again in Sources.",
 };
 
 export default EN;

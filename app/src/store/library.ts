@@ -1,4 +1,4 @@
-import { channelIds, groupChannels, warmBaseNames } from "../lib/variants";
+import { adoptBaseNames, channelIds, groupChannels, warmBaseNames } from "../lib/variants";
 import { startTask } from "./activity";
 import { t, plural } from "../lib/t";
 import { withContent } from "../lib/playlists";
@@ -118,6 +118,11 @@ let lastEpgKey = "";
 let cacheRead = false;
 /** Suivi des catalogues Xtream lus en arrière-plan, branché une fois. */
 let catalogHooked = false;
+/**
+ * Nombres de contenus des catalogues Xtream lus en arrière-plan, par source : ils priment sur
+ * ceux du chargement (la lecture des films commence avant la fin de celle des directs).
+ */
+const catalogCounts = new Map<string, Record<string, number>>();
 
 /** Ce qui change le contenu d'une source (pas son nom ni son état d'affichage). */
 function sourceSignature(s: Source): string {
@@ -195,8 +200,11 @@ function publish(set: (fn: (s: LibraryState) => Partial<LibraryState>) => void, 
     }
     sourceCounts[s.id] = count;
     for (const u of r.epgUrls) epgUrls.push(u);
-    for (const [k, n] of Object.entries(r.vodCounts)) vodCounts[k] = (vodCounts[k] ?? 0) + n;
+    for (const [k, n] of Object.entries(catalogCounts.get(s.id) ?? r.vodCounts)) vodCounts[k] = (vodCounts[k] ?? 0) + n;
   }
+  // Catalogue Xtream lu avant la fin du chargement de sa source : compté quand même.
+  for (const src of sources)
+    if (!loaded.has(src.id) && !partials.has(src.id)) for (const [k, n] of Object.entries(catalogCounts.get(src.id) ?? {})) vodCounts[k] = (vodCounts[k] ?? 0) + n;
   // Guides limités aux pays des langues favorites de tous les profils.
   const langs = [...new Set(useSettings.getState().profiles.flatMap((p) => p.languages))];
   // Guides par pays : seulement là où ils sont lisibles (le navigateur seul est bloqué par CORS).
@@ -253,12 +261,12 @@ export const useLibrary = create<LibraryState>()((set, get) => ({
       catalogHooked = true;
       // Catalogue Xtream qui grandit : seuls les nombres changent, la liste des chaînes n'est pas refaite.
       backend.onCatalog((id, counts) => {
-        const e = loaded.get(id);
-        if (!e) return;
-        e.vodCounts = counts;
-        const vodCounts: Record<string, number> = {};
+        catalogCounts.set(id, counts);
         const on = new Set(useSettings.getState().sources.filter((x) => x.enabled).map((x) => x.id));
-        for (const [sid, r] of loaded) if (on.has(sid)) for (const [k, n] of Object.entries(r.vodCounts)) vodCounts[k] = (vodCounts[k] ?? 0) + n;
+        const vodCounts: Record<string, number> = {};
+        const add = (c: Record<string, number>) => Object.entries(c).forEach(([k, n]) => (vodCounts[k] = (vodCounts[k] ?? 0) + n));
+        for (const [sid, r] of loaded) if (on.has(sid) && !catalogCounts.has(sid)) add(r.vodCounts);
+        for (const [sid, c] of catalogCounts) if (on.has(sid)) add(c);
         set((st) => ({ vodCounts, catalogVersion: st.catalogVersion + 1 }));
       });
     }
@@ -271,7 +279,7 @@ export const useLibrary = create<LibraryState>()((set, get) => ({
         .cacheLoad(
           sources.filter((s) => !loaded.has(s.id)).map((s) => ({ id: s.id, signature: sourceSignature(s), iptvOrg: iptvOrg(s), kind: s.kind, source: s.kind === "xtream" ? s : undefined })),
           all_sources.map((s) => s.id),
-          (c) => got.push(c),
+          (c) => (adoptBaseNames(c.channels), got.push(c)),
         )
         .catch(() => undefined);
       if (!current()) return;
@@ -371,6 +379,7 @@ export const useLibrary = create<LibraryState>()((set, get) => ({
                 ? undefined
                 : (p) => {
                     if (!current()) return;
+                    adoptBaseNames(p.channels);
                     const list = partials.get(src.id) ?? [];
                     for (const c of p.channels) list.push(c);
                     partials.set(src.id, list);
@@ -380,6 +389,7 @@ export const useLibrary = create<LibraryState>()((set, get) => ({
               web ? { iptvOrg: iptvOrg(src), signature: sourceSignature(src), hash: refresh ? before?.hash : undefined, languages: [...new Set(useSettings.getState().profiles.flatMap((p) => p.languages))] } : { known, hash: refresh ? before?.hash : undefined },
             );
             if (!current()) return;
+            adoptBaseNames(r.channels);
             if (r.unchanged && before) {
               before.fetchedAt = Date.now();
               continue;

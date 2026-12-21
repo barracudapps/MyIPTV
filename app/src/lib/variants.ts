@@ -31,6 +31,27 @@ export function baseName(name: string): string {
 const baseNames = new Map<string, string>();
 
 /**
+ * Noms nettoyés calculés par le Worker du cœur (expressions régulières natives, sans les
+ * polyfills de la TV) et joints aux chaînes reçues (`_b`) : ils sont repris tels quels ici.
+ * Sur TV, nettoyer 10 000 noms nouveaux bloquait l'interface plus d'une seconde.
+ */
+export function adoptBaseNames(list: Channel[]) {
+  for (const c of list) {
+    const b = (c as Channel & { _b?: string })._b;
+    if (b !== undefined) {
+      if (!baseNames.has(c.name)) baseNames.set(c.name, b);
+      delete (c as Channel & { _b?: string })._b;
+    }
+  }
+}
+
+/** Côté Worker : joint à chaque chaîne son nom nettoyé (voir `adoptBaseNames`). */
+export function tagBaseNames(list: Channel[]): Channel[] {
+  for (const c of list) (c as Channel & { _b?: string })._b = baseName(c.name);
+  return list;
+}
+
+/**
  * Calcule à l'avance, par lots en rendant la main, les noms nettoyés d'une grande liste : le
  * premier regroupement de 11 000 chaînes repris du cache bloquait la TV 1,5 s d'un seul tenant.
  */
