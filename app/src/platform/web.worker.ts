@@ -40,7 +40,7 @@ scope.onmessage = (ev: MessageEvent<Init | Call>) => {
   const d = ev.data;
   if ("init" in d) {
     setUiLanguageQuiet(d.lang);
-    core = loadWasm(d.wasmUrl).then((w) => createWebCore(w, { tv: d.tv, worker: true, emit: (sid, counts, done) => post({ ev: "catalog", sid, counts, done }) }));
+    core = loadWasm(d.wasmUrl).then((w) => createWebCore(w, { tv: d.tv, worker: true, emit: (sid, counts, done) => post({ ev: "catalog", sid, counts, done }), log: (m) => post({ ev: "log", m }) }));
     core.then(
       () => post({ ready: true }),
       (e) => post({ fatal: e instanceof Error ? e.message : String(e) }),

@@ -377,7 +377,7 @@ export const useLibrary = create<LibraryState>()((set, get) => ({
                     task.update({ detail: `${src.name} · ${plural(list.length, "{n} chaîne", "{n} chaînes")}${p.total ? ` (${Math.round((p.done / p.total) * 100)} %)` : ""}` });
                     publishSoon();
                   },
-              web ? { iptvOrg: iptvOrg(src), signature: sourceSignature(src), hash: refresh ? before?.hash : undefined } : { known, hash: refresh ? before?.hash : undefined },
+              web ? { iptvOrg: iptvOrg(src), signature: sourceSignature(src), hash: refresh ? before?.hash : undefined, languages: [...new Set(useSettings.getState().profiles.flatMap((p) => p.languages))] } : { known, hash: refresh ? before?.hash : undefined },
             );
             if (!current()) return;
             if (r.unchanged && before) {

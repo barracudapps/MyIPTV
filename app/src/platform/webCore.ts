@@ -90,6 +90,8 @@ export interface CoreEnv {
   worker: boolean;
   /** Événement vers l'interface (catalogue Xtream qui grandit). */
   emit?: (sourceId: string, counts: Record<string, number>, done: boolean) => void;
+  /** Journal de diagnostic vers l'interface (débogage à distance d'une TV). */
+  log?: (m: string) => void;
 }
 
 const SHARE_PORT = 47820;
@@ -176,6 +178,14 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
    * catégorie est analysée par le cœur puis rangée en colonnes compactes. Le total grandit au fil
    * de la lecture ; l'interface en est prévenue au plus toutes les 3 s.
    */
+  /** Journal court des comptes Xtream (diagnostic, sans adresse ni identifiant). */
+  const xlog: string[] = [];
+  const note = (m: string) => {
+    const line = `${Math.round(performance.now() / 1000)}s ${m}`;
+    xlog.push(line);
+    if (xlog.length > 40) xlog.shift();
+    env.log?.(line);
+  };
   /** Lectures de catalogues Xtream en cours : le guide attend qu'elles soient finies. */
   let activeIngests = 0;
   async function ingestXtream(source: Extract<Parameters<Backend["loadSource"]>[0], { kind: "xtream" }>) {
@@ -208,9 +218,11 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
         /* liste des catégories illisible : lecture d'un seul tenant */
       }
       const shelf = catalog.shelf(sid, kind);
+      note(`${kind}: ${cats.length} catégories`);
       const read = async (action: string): Promise<number> => {
         const text = await api(action).catch(() => null);
         if (!text || !alive()) return 0;
+        if (text.length > 4_000_000) note(`${kind}: catégorie de ${text.length} caractères`);
         const items = kind === "movie" ? w.xtreamVodItems(server, username, password, output, sid, catsText, text, "[]", "[]") : w.xtreamVodItems(server, username, password, output, sid, "[]", "[]", catsText, text);
         shelf.add(items);
         return new Set(items.map((i) => i.category)).size;
@@ -225,6 +237,7 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
         await yieldToMain();
       }
     }
+    note(`fin ${JSON.stringify(catalog.counts(sid))}`);
     if (alive()) emitCatalog(sid, true);
   }
 
@@ -448,15 +461,50 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
         return parseM3uSliced(source.content, sid, opts, onPartial);
       case "xtream": {
         const { server, username, password } = source;
+        const output = source.output ?? "m3u8";
         const api = (action: string) => fetchText(w.xtreamApiUrl(server, username, password, action)).catch(() => "[]");
-        const [cats, streams] = await Promise.all(["get_live_categories", "get_live_streams"].map(api));
+        const cats = await api("get_live_categories");
+        let channels: Channel[] = [];
+        if (env.tv) {
+          // TV : directs lus par catégorie, seulement celles dans les langues des profils (ou sans
+          // langue repérée). D'un seul tenant, les 57 000 directs d'un compte (21 Mo de JSON)
+          // dépassaient la mémoire du cœur ; les films et séries, eux, sont tous lus (ingestXtream).
+          const langs = opts?.languages ?? [];
+          let list: { category_id?: string | number; category_name?: string }[] = [];
+          try {
+            const parsed = JSON.parse(cats);
+            if (Array.isArray(parsed)) list = parsed;
+          } catch {
+            /* catégories illisibles */
+          }
+          const kept = list.filter((c) => {
+            const lang = w.categoryLabel(String(c.category_name ?? ""))[1];
+            return !lang || !langs.length || langs.indexOf(lang) >= 0;
+          });
+          note(`directs: ${kept.length} catégories sur ${list.length}`);
+          for (const c of kept) {
+            const text = await api(`get_live_streams&category_id=${encodeURIComponent(String(c.category_id ?? ""))}`);
+            // Serveur qui ignore la catégorie demandée : la liste entière, trop lourde ici.
+            if (text.length > 4_000_000) {
+              note("directs: liste entière renvoyée, abandon");
+              break;
+            }
+            const part = w.xtreamChannels(server, username, password, output, sid, cats, text);
+            for (const ch of part) channels.push(ch);
+            if (onPartial && part.length) onPartial({ channels: part, done: 0, total: 0 });
+            await pause();
+          }
+        } else {
+          const streams = await api("get_live_streams");
+          channels = w.xtreamChannels(server, username, password, output, sid, cats, streams);
+        }
         // Films et séries lus ensuite par catégorie, en colonnes compactes (ingestXtream) : en
         // une fois, des centaines de milliers de fiches ne tenaient pas en mémoire sur TV.
-        if (streams === "[]") {
+        if (!channels.length) {
           const probe = await api("get_vod_categories");
           if (probe === "[]") throw new Error(t("Serveur Xtream injoignable ou identifiants refusés."));
         }
-        return { channels: w.xtreamChannels(server, username, password, source.output ?? "m3u8", sid, cats, streams), epgUrls: [w.xtreamXmltvUrl(server, username, password)], vod: [], xtream: true };
+        return { channels, epgUrls: [w.xtreamXmltvUrl(server, username, password)], vod: [], xtream: true };
       }
       case "archive":
         return { channels: [], epgUrls: [], vod: w.archiveItems(await fetchJson(w.archiveSearchUrl(source.collection, source.mediatype, Math.min(source.rows ?? 400, MAX_ARCHIVE_ROWS))), source.content, sid, true) };
@@ -590,8 +638,16 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
     diskTimeshift: false,
     async loadSource(source, _force, onPartial, opts) {
       const sid = source.id;
+      if (source.kind !== "m3uUrl") note(`charge ${source.kind}`);
       const iptv = !!opts?.iptvOrg && source.kind === "m3uUrl" && isIptvOrgList(source.url);
-      const pl = await fetchSource(source, onPartial, iptv ? { ...opts, known: knownFor(sid) } : opts);
+      let pl: Awaited<ReturnType<typeof fetchSource>>;
+      try {
+        pl = await fetchSource(source, onPartial, iptv ? { ...opts, known: knownFor(sid) } : opts);
+      } catch (e) {
+        if (source.kind !== "m3uUrl") note(`échec ${source.kind}: ${e instanceof Error ? e.message.slice(0, 80) : ""}`);
+        throw e;
+      }
+      if (source.kind !== "m3uUrl") note(`ok ${source.kind}: ${pl.channels.length} chaînes, ${pl.vod.length} contenus`);
       if (pl.unchanged) {
         if (opts?.signature) {
           const sig = opts.signature;
@@ -664,7 +720,7 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
     async diag() {
       const m = jsMemory["../wasm-js/iptv_core_bg.wasm.js"];
       const mem = !HAS_WASM && m ? ((await m()) as { memory?: { buffer: ArrayBuffer } }).memory?.buffer.byteLength : undefined;
-      return { memory: mem ?? 0, sources: loaded.size, catalogues: withVod.size + pendingVod.size, owners: owners.size };
+      return { memory: mem ?? 0, sources: loaded.size, catalogues: withVod.size + pendingVod.size, owners: owners.size, ingests: activeIngests, xlog: xlog.slice(-12) };
     },
     async cacheUsage() {
       const u = await cacheUsage();

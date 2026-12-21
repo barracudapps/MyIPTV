@@ -16,6 +16,8 @@ export interface LoadOptions {
   iptvOrg?: boolean;
   /** Version web : signature de la configuration ; le cœur range alors le résultat dans son cache. */
   signature?: string;
+  /** Langues des profils : sur TV, les directs Xtream sont limités aux catégories dans ces langues. */
+  languages?: string[];
 }
 
 /** Source reprise du cache de la version web (chaînes prêtes, contenus gardés par le cœur). */
@@ -141,7 +143,7 @@ export interface Backend {
    */
   onCatalog?(cb: (sourceId: string, counts: Record<string, number>, done: boolean) => void): void;
   /** Diagnostic du cœur de la version web (mémoire, sources gardées). */
-  diag?(): Promise<{ memory: number; sources: number; catalogues: number; owners: number }>;
+  diag?(): Promise<{ memory: number; sources: number; catalogues: number; owners: number; ingests?: number; xlog?: string[] }>;
   /** Place occupée par le cache (données retéléchargeables). */
   cacheUsage?(): Promise<CacheUsage>;
   /** Vide le cache : listes, guides, métadonnées. Configuration, profils et progression restent. */

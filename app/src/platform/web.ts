@@ -85,7 +85,12 @@ function workerBackend(): Promise<Backend> {
     worker.onmessage = (ev: MessageEvent<Reply>) => {
       const d = ev.data;
       if ("ev" in d) {
-        catalogListeners.forEach((f) => f(d.sid, d.counts, d.done));
+        if (d.ev === "log") {
+          // Journal du cœur, lisible à distance (débogage d'une TV) : window.__myiptvLog.
+          const w = window as unknown as { __myiptvLog?: string[] };
+          (w.__myiptvLog ??= []).push(d.m);
+          if (w.__myiptvLog.length > 100) w.__myiptvLog.shift();
+        } else catalogListeners.forEach((f) => f(d.sid, d.counts, d.done));
         return;
       }
       if ("ready" in d) {

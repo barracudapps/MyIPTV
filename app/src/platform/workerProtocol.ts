@@ -17,7 +17,7 @@ export interface Call {
   a: unknown[];
 }
 
-export type Reply = { ev: "catalog"; sid: string; counts: Record<string, number>; done: boolean } | { id: number; r: unknown } | { id: number; e: string } | { id: number; cb: number; v: unknown } | { ready: true } | { fatal: string };
+export type Reply = { ev: "catalog"; sid: string; counts: Record<string, number>; done: boolean } | { ev: "log"; m: string } | { id: number; r: unknown } | { id: number; e: string } | { id: number; cb: number; v: unknown } | { ready: true } | { fatal: string };
 
 export interface CallbackRef {
   __cb: number;
