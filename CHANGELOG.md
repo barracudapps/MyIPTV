@@ -4,6 +4,21 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), ver
 
 ## [Non publié]
 
+## [0.10.0] - 2026-12-21
+
+### Ajouté
+- Version web et TV : tous les films et séries d'un compte Xtream, même avec des centaines de milliers de titres (190 000 films chez le propriétaire, 155 000 après regroupement des copies). Les listes sont lues en arrière-plan et gardées en version compacte ; le compteur grandit jusqu'au vrai total, la grille charge les pages au fil du défilement, et recherche, filtres et fiches couvrent tout le catalogue.
+
+### Amélioré
+- Grille des films et séries virtualisée : seules les vignettes visibles sont affichées, même tout au bout d'un très long catalogue.
+- Serveurs Xtream ménagés : quatre à six requêtes par lecture (lecture en flux, jamais le catalogue entier en mémoire), au plus une lecture toutes les 30 minutes et une actualisation par jour, deux nouveaux essais espacés puis arrêt en cas d'erreur.
+- TV : directs Xtream limités aux catégories dans les langues des profils (ou sans langue repérée), pour garder l'interface fluide ; films et séries ne sont pas limités.
+- TV : guide lu une seule fois à la fois et après les catalogues de films ; noms des chaînes préparés hors de l'interface ; écritures du cache une à une.
+
+### Corrigé
+- TV : l'application ne plante plus pendant le premier chargement d'une grande configuration.
+- Session Jellyfin expirée : message « reconnectez-vous » au lieu de « Le serveur a répondu 401 ».
+
 ## [0.9.0] - 2026-12-20
 
 ### Amélioré
