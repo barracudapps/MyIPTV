@@ -42,3 +42,6 @@ Précision propriétaire : le problème est surtout sur la TV (Mac et IPTV Smart
   périmé, message 403 qui parle du blocage de l'adresse.
 - 0.11.1 taguée et installée sur la TV (sans lancement) : cache périmé signalé sur bureau, pas de réessai auto sur refus.
 - Reste : vérifier les releases 0.11.0/0.11.1 publiées (latest.json + APK), nettoyage des caches.
+- 0.11.2 : régression grille des affiches (macOS) corrigée (.vod-card/.vod-poster width 100 %), vérifiée dans Chrome
+  sur faux serveur (1440x900 films/séries/direct, 1280x720 avec règles sans aspect-ratio). Installée sur la TV sans lancement.
+- Propriétaire : Smarters sur téléphone KO en Wi-Fi maison, OK en 4G → blocage de l'IP du foyer confirmé.
