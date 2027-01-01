@@ -4,6 +4,11 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), ver
 
 ## [Non publié]
 
+## [0.11.2] - 2027-01-01
+
+### Corrigé
+- Grille des films et séries (régression de la 0.11.0, vue sur macOS) : chaque affiche garde la taille de sa carte, quelle que soit la taille de son image ; plus d'affiches énormes qui recouvrent leurs voisines ni de vignettes minuscules, et le repli (pictogramme et titre) reste dans sa carte.
+
 ## [0.11.1] - 2027-01-01
 
 ### Corrigé
