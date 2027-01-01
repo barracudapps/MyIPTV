@@ -1,0 +1,28 @@
+# MyIPTV 0.10.2 - progression (brief ~/Documents/_tools/ops/briefs/myiptv_0.10.2_brief.md)
+
+Règles : aucune requête vers le vrai serveur Xtream ; au plus 2 lancements observés sur la TV (compteur ci-dessous) ;
+ne rien afficher ni committer de l'URL/identifiants.
+
+Précision propriétaire : le problème est surtout sur la TV (Mac et IPTV Smarters OK, même réseau). Images absentes surtout TV.
+
+## Lancements TV observés : 1/2 (2027-01-01 debug 0.10.x déjà installée)
+
+## Étapes
+- [x] Clone ~/Documents/_build/MyIPTV-dev, lecture du code Xtream web (webCore.ts ingestXtreamNow/xtreamFetch)
+- [ ] Observation TV (lancement 1)
+- [ ] Faux serveur Xtream local + reproduction
+- [ ] Correctifs Xtream (UA, réessai, bouton recharger, message d'erreur)
+- [ ] Images (repli, chargement à la visibilité Chromium 56)
+- [ ] Tests Rust/JS/i18n
+- [ ] Release + install TV (lancement 2)
+
+## Observation TV n°1 (2027-01-01 18:50, lancement debug, 5 min, outil scratchpad myiptv/tvobs.mjs)
+- UA TV : `Mozilla/5.0 (SMART-TV; LINUX; Tizen 4.0) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 TV Safari/537.36`, page `file:` (Origin: null).
+- **Toutes** les requêtes player_api.php (get_live_categories, get_vod_categories, get_live_streams) : **HTTP 403**,
+  `server: nginx`, `text/html`, 146 octets (page 403 par défaut de nginx, pas une réponse JSON Xtream). 11 requêtes en 42 s
+  (3 chargements de la source : 1 + 2 réessais du store). Le Mac (reqwest, pas d'UA ni d'Origin) et IPTV Smarters passent :
+  refus par signature de requête du navigateur TV (UA et/ou Origin null), pas par compte ni IP.
+- Message montré : « Serveur Xtream injoignable ou identifiants refusés » (faux : c'est un 403 ; les catégories en échec sont avalées en "[]").
+- `IntersectionObserverEntry.isIntersecting` **absent** (Chromium 56, seulement intersectionRatio) : LazyImg ne charge jamais
+  d'image (16 .lazy-img, 0 img). Même défaut : défilement infini VodView, LiveExperiences.
+- IndexedDB : usage 8,6 Mo > quota 7,25 Mo (cache saturé).
