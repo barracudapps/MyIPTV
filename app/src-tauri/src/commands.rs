@@ -623,9 +623,12 @@ pub async fn play(st: St<'_>, mut req: PlayRequest) -> Res<PlayInfo> {
         }
     }
 
-    // L'extension de l'URL ment souvent : on regarde les premiers octets du flux.
-    let kind = match sniff(&st, &up).await {
+    // L'extension de l'URL ment souvent : on regarde les premiers octets du flux. Un code
+    // d'erreur HTTP est montré tel quel (une page 403 de nginx n'est pas le site d'une chaîne).
+    let kind = match sniff(&st, &up).await? {
         Some(k @ ("hls" | "mpegts" | "native")) => k,
+        // Film, épisode ou adresse de flux qui renvoie une page web : erreur, jamais « le site ».
+        Some("html") if req.media || looks_like_stream(&req.url) => return Err(STREAM_IS_PAGE.into()),
         // Page du direct sur le site de la chaîne : proposée à l'ouverture dans le navigateur.
         Some("html") => return Ok(PlayInfo::simple(req.url.clone(), "webpage", false, None)),
         Some(_) if has_ffmpeg => return Ok(remux_session(&st, &up).await),
@@ -643,8 +646,9 @@ pub async fn play(st: St<'_>, mut req: PlayRequest) -> Res<PlayInfo> {
 #[tauri::command]
 pub async fn open_stream(st: St<'_>, url: String, user_agent: Option<String>, referrer: Option<String>) -> Res<PlayInfo> {
     let up = Upstream { url: url.clone(), user_agent, referrer };
-    let kind = match sniff(&st, &up).await {
+    let kind = match sniff(&st, &up).await? {
         Some(k @ ("hls" | "mpegts" | "native")) => k,
+        Some("html") if looks_like_stream(&url) => return Err(STREAM_IS_PAGE.into()),
         Some("html") => return Err("Cette chaîne se regarde sur son site.".into()),
         Some(other) => return Err(format!("Format {other} non pris en charge en multivue.")),
         None => guess_kind(&url, None),
@@ -652,10 +656,39 @@ pub async fn open_stream(st: St<'_>, url: String, user_agent: Option<String>, re
     Ok(PlayInfo::simple(crate::server::proxy_url(&st.base_url(), &url, &up), kind, false, None))
 }
 
+const STREAM_IS_PAGE: &str = "Le serveur a renvoyé une page web au lieu de la vidéo (accès refusé ou adresse périmée).";
+
+/// Adresse d'un flux (extension vidéo ou chemin Xtream), et non la page d'un site.
+fn looks_like_stream(url: &str) -> bool {
+    let path = url.split(['?', '#']).next().unwrap_or("").to_lowercase();
+    ["/live/", "/movie/", "/series/", "/timeshift/"].iter().any(|p| path.contains(p))
+        || [".m3u8", ".m3u", ".ts", ".mp4", ".mkv", ".avi", ".mpd", ".flv", ".mp3", ".aac"].iter().any(|e| path.ends_with(e))
+}
+
+/// Message lisible pour un code HTTP d'erreur renvoyé par le serveur d'un flux.
+pub(crate) fn stream_http_error(code: u16) -> String {
+    match code {
+        401 => "Accès au flux refusé (HTTP 401) : identifiants refusés.".into(),
+        403 => "Le serveur du flux refuse l'accès (HTTP 403) : adresse IP bloquée, trop de connexions simultanées ou abonnement restreint chez le fournisseur.".into(),
+        404 | 410 => format!("Flux introuvable sur le serveur (HTTP {code}) : le contenu a peut-être été retiré."),
+        500..=599 => format!("Serveur du flux indisponible (HTTP {code})."),
+        _ => format!("Le serveur du flux a répondu HTTP {code}."),
+    }
+}
+
 /// Reconnaît le format réel d'un flux d'après son type MIME et ses premiers octets.
-/// Renvoie `hls`, `mpegts`, `native`, ou le nom d'un format qui nécessite ffmpeg (`dash`, `flv`, `inconnu`).
-async fn sniff(st: &AppState, up: &Upstream) -> Option<&'static str> {
-    let resp = st.http.get(&up.url).headers(up.headers()).timeout(Duration::from_secs(10)).send().await.ok()?;
+/// Renvoie `hls`, `mpegts`, `native`, ou le nom d'un format qui nécessite ffmpeg (`dash`, `flv`, `inconnu`) ;
+/// `None` si le serveur ne répond pas ; une erreur lisible s'il répond par un code d'erreur HTTP.
+async fn sniff(st: &AppState, up: &Upstream) -> Result<Option<&'static str>, String> {
+    sniff_with(&st.http, up).await
+}
+
+async fn sniff_with(http: &reqwest::Client, up: &Upstream) -> Result<Option<&'static str>, String> {
+    let Ok(resp) = http.get(&up.url).headers(up.headers()).timeout(Duration::from_secs(10)).send().await else { return Ok(None) };
+    let status = resp.status();
+    if status.is_client_error() || status.is_server_error() {
+        return Err(stream_http_error(status.as_u16()));
+    }
     let ct = resp.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("").to_lowercase();
     let path = resp.url().path().to_lowercase();
     let mut head: Vec<u8> = Vec::with_capacity(4096);
@@ -666,7 +699,7 @@ async fn sniff(st: &AppState, up: &Upstream) -> Option<&'static str> {
             _ => break,
         }
     }
-    Some(classify_head(&head, &ct, &path))
+    Ok(Some(classify_head(&head, &ct, &path)))
 }
 
 pub(crate) fn classify_head(head: &[u8], ct: &str, path: &str) -> &'static str {
@@ -866,6 +899,47 @@ pub fn save_file(app: tauri::AppHandle, name: String, content: String) -> Res<St
 #[cfg(test)]
 mod tests {
     use super::classify_head;
+
+    /// Faux serveur local : une réponse HTTP brute par connexion.
+    async fn fake(reply: &'static str) -> String {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            while let Ok((mut c, _)) = l.accept().await {
+                let mut buf = [0u8; 2048];
+                let _ = c.read(&mut buf).await;
+                let _ = c.write_all(reply.as_bytes()).await;
+            }
+        });
+        format!("http://{addr}/movie/u/p/1.mkv")
+    }
+
+    #[tokio::test]
+    async fn sniff_reports_http_errors_instead_of_a_web_page() {
+        // Page 403 par défaut de nginx, mesurée chez le fournisseur du propriétaire (146 octets).
+        let page = "<html>\r\n<head><title>403 Forbidden</title></head>\r\n<body>\r\n<center><h1>403 Forbidden</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n";
+        let reply: &'static str = Box::leak(format!("HTTP/1.1 403 Forbidden\r\nServer: nginx\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}", page.len()).into_boxed_str());
+        let url = fake(reply).await;
+        let up = super::Upstream { url, user_agent: None, referrer: None };
+        let e = super::sniff_with(&reqwest::Client::new(), &up).await.unwrap_err();
+        assert!(e.contains("HTTP 403"), "{e}");
+        // Réponse 200 en HTML sur une adresse de film : classée « html », jamais lue comme un site.
+        let ok = fake("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 15\r\nConnection: close\r\n\r\n<html>x</html>\n").await;
+        let up = super::Upstream { url: ok.clone(), user_agent: None, referrer: None };
+        assert_eq!(super::sniff_with(&reqwest::Client::new(), &up).await.unwrap(), Some("html"));
+        assert!(super::looks_like_stream(&ok));
+    }
+
+    #[test]
+    fn stream_urls_are_never_channel_sites() {
+        assert!(super::looks_like_stream("http://x:8080/movie/u/p/123.mkv"));
+        assert!(super::looks_like_stream("http://x/live/u/p/42.ts"));
+        assert!(super::looks_like_stream("https://cdn.example/chan/index.m3u8?token=1"));
+        assert!(!super::looks_like_stream("https://www.chaine.example/direct"));
+        assert!(super::stream_http_error(403).contains("HTTP 403"));
+        assert!(super::stream_http_error(404).contains("HTTP 404"));
+    }
 
     #[test]
     fn day_of_formats_utc_dates() {
