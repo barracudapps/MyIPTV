@@ -4,8 +4,6 @@
  * la TV du propriétaire a mesuré le 01/01/2027 (page 403 de nginx pour le navigateur Tizen),
  * les identifiants refusés, les réponses vides et les pannes passagères.
  */
-import http from "node:http";
-import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DEFAULT_XTREAM_UA, XtreamError, xtreamClient, type NativeGet, type XtreamSource } from "../platform/xtreamHttp";
 import { readJsonText } from "../platform/jsonStream";
@@ -14,7 +12,10 @@ const TV_UA = "Mozilla/5.0 (SMART-TV; LINUX; Tizen 4.0) AppleWebKit/537.36 (KHTM
 const NGINX_403 = "<html>\r\n<head><title>403 Forbidden</title></head>\r\n<body>\r\n<center><h1>403 Forbidden</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n";
 const films = Array.from({ length: 2500 }, (_, i) => ({ stream_id: i + 1, name: `Film ${i + 1} (2020)`, category_id: "1", stream_icon: `http://img.test/${i}.jpg` }));
 
-let server: http.Server;
+/* Types de Node absents du projet (code pour navigateur) : le serveur est typé à minima. */
+type Req = { url?: string; headers: Record<string, string | string[] | undefined> };
+type Res = { writeHead(status: number, headers?: Record<string, string>): Res; end(body?: string): void };
+let server: { listen(port: number, host: string, cb: () => void): void; address(): { port: number }; close(cb: () => void): void };
 let base = "";
 /** Requêtes reçues : action, User-Agent, en-tête Origin. */
 const seen: { action: string; ua: string; origin?: string }[] = [];
@@ -22,6 +23,7 @@ const seen: { action: string; ua: string; origin?: string }[] = [];
 let failNext = 0;
 
 beforeAll(async () => {
+  const http = (await import("node:" + "http")) as { createServer(h: (req: Req, res: Res) => void): typeof server };
   server = http.createServer((req, res) => {
     const u = new URL(req.url ?? "/", "http://x");
     const action = u.searchParams.get("action") ?? "";
@@ -40,7 +42,7 @@ beforeAll(async () => {
     res.end("[]");
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  base = `http://127.0.0.1:${server.address().port}`;
 });
 afterAll(() => new Promise<void>((r) => server.close(() => r())));
 
