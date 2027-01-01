@@ -5,7 +5,7 @@ ne rien afficher ni committer de l'URL/identifiants.
 
 Précision propriétaire : le problème est surtout sur la TV (Mac et IPTV Smarters OK, même réseau). Images absentes surtout TV.
 
-## Lancements TV observés : 1/2 (2027-01-01 debug 0.10.x déjà installée)
+## Lancements TV observés : 2/2 (n°2 : 0.11.0 installée, 2027-01-01 ~19:35)
 
 ## Étapes
 - [x] Clone ~/Documents/_build/MyIPTV-dev, lecture du code Xtream web (webCore.ts ingestXtreamNow/xtreamFetch)
@@ -26,3 +26,9 @@ Précision propriétaire : le problème est surtout sur la TV (Mac et IPTV Smart
 - `IntersectionObserverEntry.isIntersecting` **absent** (Chromium 56, seulement intersectionRatio) : LazyImg ne charge jamais
   d'image (16 .lazy-img, 0 img). Même défaut : défilement infini VodView, LiveExperiences.
 - IndexedDB : usage 8,6 Mo > quota 7,25 Mo (cache saturé).
+
+## Observation TV n°2 (0.11.0 installée, 2027-01-01 19:30)
+- Images : 8/8 chargées (isIntersecting présent grâce au polyfill), avant 0.
+- Xtream : le navigateur reçoit toujours 403 (2 requêtes), bascule native déclenchée, mais la connexion native échoue
+  aussi après ~21 s (message tronqué dans le journal). Sonde (shim sur tizen.download.start, sans requête ajoutée)
+  posée pour lire le message du prochain essai programmé par l'app (2 min puis 10 min).
