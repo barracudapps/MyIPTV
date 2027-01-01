@@ -10,11 +10,11 @@ Précision propriétaire : le problème est surtout sur la TV (Mac et IPTV Smart
 ## Étapes
 - [x] Clone ~/Documents/_build/MyIPTV-dev, lecture du code Xtream web (webCore.ts ingestXtreamNow/xtreamFetch)
 - [x] Observation TV (lancement 1)
-- [ ] Faux serveur Xtream local + reproduction
+- [x] Faux serveur Xtream local + reproduction (app/src/test/xtreamFake.test.ts, lazyImages.test.ts)
 - [x] Correctifs Xtream (UA, réessai, bouton recharger, message d'erreur) : commits e8b373b, 36e359c (non poussés)
-- [ ] Images (repli, chargement à la visibilité Chromium 56)
-- [ ] Tests Rust/JS/i18n
-- [ ] Release + install TV (lancement 2)
+- [x] Images (polyfill isIntersecting, repli sous l'affiche, initiales des logos)
+- [x] Tests Rust/JS/i18n (45 JS, 41 core)
+- [ ] Release v0.11.0 taguée 2027-01-01 (CI en cours) ; install TV (lancement 2) à faire
 
 ## Observation TV n°1 (2027-01-01 18:50, lancement debug, 5 min, outil scratchpad myiptv/tvobs.mjs)
 - UA TV : `Mozilla/5.0 (SMART-TV; LINUX; Tizen 4.0) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 TV Safari/537.36`, page `file:` (Origin: null).
