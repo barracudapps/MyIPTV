@@ -9,9 +9,9 @@ Précision propriétaire : le problème est surtout sur la TV (Mac et IPTV Smart
 
 ## Étapes
 - [x] Clone ~/Documents/_build/MyIPTV-dev, lecture du code Xtream web (webCore.ts ingestXtreamNow/xtreamFetch)
-- [ ] Observation TV (lancement 1)
+- [x] Observation TV (lancement 1)
 - [ ] Faux serveur Xtream local + reproduction
-- [ ] Correctifs Xtream (UA, réessai, bouton recharger, message d'erreur)
+- [x] Correctifs Xtream (UA, réessai, bouton recharger, message d'erreur) : commits e8b373b, 36e359c (non poussés)
 - [ ] Images (repli, chargement à la visibilité Chromium 56)
 - [ ] Tests Rust/JS/i18n
 - [ ] Release + install TV (lancement 2)
