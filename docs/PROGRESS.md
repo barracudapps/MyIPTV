@@ -32,3 +32,11 @@ Précision propriétaire : le problème est surtout sur la TV (Mac et IPTV Smart
 - Xtream : le navigateur reçoit toujours 403 (2 requêtes), bascule native déclenchée, mais la connexion native échoue
   aussi après ~21 s (message tronqué dans le journal). Sonde (shim sur tizen.download.start, sans requête ajoutée)
   posée pour lire le message du prochain essai programmé par l'app (2 min puis 10 min).
+- Sonde : les 2 téléchargements natifs (UA `VLC/3.0.21 LibVLC/3.0.21`, sans Origin) → `UnknownError: Error with HTTP status: 403`.
+  => le User-Agent n'est PAS la cause. Config TV = config Mac (empreintes FNV serveur+identifiants identiques).
+- Mac : cache desktop de la source Xtream (~/Library/Caches/app.myiptv.player/sources, 189 Mo) écrit le 2026-12-21 15:17
+  (fetched_at), jamais réécrit depuis alors que les autres sources l'ont été aujourd'hui : le Mac affiche le cache du
+  21/12 sans erreur (commands.rs « Hors ligne : on garde la dernière version connue »). Cause la plus probable : blocage
+  de l'adresse IP du foyer par le fournisseur depuis le 21/12.
+- À faire 0.11.1 : pas de réessai automatique sur un refus (403/401), erreur visible quand le bureau montre un cache
+  périmé, message 403 qui parle du blocage de l'adresse.
