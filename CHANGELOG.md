@@ -4,6 +4,11 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), ver
 
 ## [Non publié]
 
+## [0.11.3] - 2027-01-01
+
+### Corrigé
+- Application de bureau et Android : un film ou une chaîne dont le serveur répond par une erreur (par exemple la page « 403 Forbidden ») n'ouvre plus l'écran « Cette chaîne diffuse son direct sur son propre site ». L'erreur réelle est montrée avec son code HTTP (refus, identifiants, contenu retiré, serveur indisponible), et la copie suivante est essayée s'il y en a une. Un film, un épisode ou une adresse de flux ne sont jamais traités comme le site d'une chaîne.
+
 ## [0.11.2] - 2027-01-01
 
 ### Corrigé
