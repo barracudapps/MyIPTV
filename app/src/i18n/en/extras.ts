@@ -102,6 +102,10 @@ const EN: Record<string, string> = {
   "Identifiants Xtream refusés ou abonnement expiré.": "Xtream credentials refused or subscription expired.",
   "Réponse inattendue du serveur Xtream (données illisibles).": "Unexpected answer from the Xtream server (unreadable data).",
   "Réponse vide du serveur Xtream.": "Empty answer from the Xtream server.",
+  "Recharger cette source": "Reload this source",
+  "Réglage avancé : User-Agent": "Advanced setting: User-Agent",
+  "User-Agent envoyé au serveur (vide : {ua})": "User-Agent sent to the server (empty: {ua})",
+  "Utilisé par l'application sur ordinateur et Android, et sur TV Samsung quand le serveur refuse son navigateur. Une version web dans un navigateur ne peut pas changer son User-Agent.": "Used by the desktop and Android app, and on Samsung TVs when the server refuses their browser. The web version in a browser cannot change its User-Agent.",
 };
 
 export default EN;

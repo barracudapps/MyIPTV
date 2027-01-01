@@ -111,6 +111,9 @@ pub enum SourceKind {
         password: String,
         #[serde(default)]
         output: Option<String>,
+        /// Réglage avancé : User-Agent des requêtes au serveur (vide : celui de l'application).
+        #[serde(default, rename = "userAgent", alias = "user_agent", skip_serializing_if = "Option::is_none")]
+        user_agent: Option<String>,
     },
     /// Collection Internet Archive (domaine public / licences libres).
     Archive {
@@ -157,4 +160,21 @@ pub struct Source {
     /// Guides XMLTV supplémentaires saisis par l'utilisateur.
     #[serde(default)]
     pub epg_urls: Vec<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn xtream_source_keeps_its_user_agent() {
+        let with: SourceKind = serde_json::from_str(r#"{"kind":"xtream","server":"http://x","username":"u","password":"p","userAgent":"VLC/3.0.21"}"#).unwrap();
+        let SourceKind::Xtream { user_agent, .. } = &with else { panic!("xtream") };
+        assert_eq!(user_agent.as_deref(), Some("VLC/3.0.21"));
+        assert!(serde_json::to_string(&with).unwrap().contains(r#""userAgent":"VLC/3.0.21""#));
+        // Sources enregistrées avant ce réglage : toujours lisibles, sans User-Agent.
+        let old: SourceKind = serde_json::from_str(r#"{"kind":"xtream","server":"http://x","username":"u","password":"p"}"#).unwrap();
+        let SourceKind::Xtream { user_agent, .. } = &old else { panic!("xtream") };
+        assert!(user_agent.is_none());
+    }
 }

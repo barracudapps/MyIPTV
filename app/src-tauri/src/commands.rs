@@ -47,7 +47,13 @@ const EPG_TTL: u64 = 12 * 3600;
 const EPG_GONE_TTL: u64 = 7 * 86_400;
 
 async fn get_text(st: &AppState, url: &str) -> Res<String> {
-    let up = Upstream { url: url.into(), user_agent: None, referrer: None };
+    get_text_ua(st, url, None).await
+}
+
+/// Texte d'une adresse avec un User-Agent choisi (réglage avancé d'une source Xtream).
+async fn get_text_ua(st: &AppState, url: &str, ua: Option<&str>) -> Res<String> {
+    let user_agent = ua.map(str::trim).filter(|u| !u.is_empty()).map(String::from);
+    let up = Upstream { url: url.into(), user_agent, referrer: None };
     let r = st.http.get(url).headers(up.headers()).timeout(Duration::from_secs(120)).send().await.map_err(|e| format!("Téléchargement impossible : {e}"))?;
     if !r.status().is_success() {
         return Err(format!("Le serveur a répondu {}", r.status()));
@@ -147,15 +153,16 @@ async fn fetch_playlist(st: &AppState, src: &Source, partial: Partial<'_>) -> Re
             Ok(iptv_core::parse_m3u(&text, sid))
         }
         SourceKind::M3uText { content } => Ok(iptv_core::parse_m3u(content, sid)),
-        SourceKind::Xtream { server, username, password, output } => {
+        SourceKind::Xtream { server, username, password, output, user_agent } => {
             let acc = XtreamAccount { server, username, password, output: output.as_deref().unwrap_or("ts") };
-            let info: serde_json::Value = serde_json::from_str(&get_text(st, &acc.api_url(None)).await?).map_err(|_| "Réponse Xtream invalide (vérifiez l'adresse du serveur).")?;
+            let ua = user_agent.as_deref();
+            let info: serde_json::Value = serde_json::from_str(&get_text_ua(st, &acc.api_url(None), ua).await?).map_err(|_| "Réponse Xtream invalide (vérifiez l'adresse du serveur).")?;
             if info.get("user_info").and_then(|u| u.get("auth")).and_then(|a| a.as_i64().or_else(|| a.as_str().and_then(|s| s.parse().ok()))) == Some(0) {
                 return Err("Identifiants Xtream refusés.".into());
             }
             let json = |action: &'static str| {
                 let url = acc.api_url(Some(action));
-                async move { get_text(st, &url).await.ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).unwrap_or_default() }
+                async move { get_text_ua(st, &url, ua).await.ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).unwrap_or_default() }
             };
             // Directs d'abord : ils s'affichent pendant que les catalogues de films et de séries,
             // souvent bien plus lourds, se téléchargent.

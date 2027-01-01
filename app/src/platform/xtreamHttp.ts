@@ -38,10 +38,15 @@ export function hostKey(server: string): string {
   return server.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/+$/, "");
 }
 
-/** User-Agent des requêtes natives : celui de la source, sinon celui de l'application. */
+/**
+ * User-Agent par défaut des requêtes natives : le même que l'application de bureau et Android
+ * (timeshift.rs DEFAULT_UA), que le serveur du propriétaire accepte depuis le Mac.
+ */
+export const DEFAULT_XTREAM_UA = "VLC/3.0.21 LibVLC/3.0.21";
+
+/** User-Agent des requêtes natives : celui de la source, sinon celui par défaut. */
 export function xtreamUserAgent(source: { userAgent?: string }): string {
-  const v = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "dev";
-  return source.userAgent?.trim() || `MyIPTV/${v}`;
+  return source.userAgent?.trim() || DEFAULT_XTREAM_UA;
 }
 
 /** Corps d'une réponse Xtream, en entier ou par morceaux. */

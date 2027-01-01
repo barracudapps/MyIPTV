@@ -10,6 +10,7 @@ import { LEGAL_TEST_LIST, SUSPICIOUS_TEST_LIST } from "../lib/testLists";
 import type { RiskReport, Source, SourceKind } from "../types";
 import { Modal } from "./Dialogs";
 import { Icon } from "./Icon";
+import { DEFAULT_XTREAM_UA } from "../platform/xtreamHttp";
 import { findDuplicate, normalizeUrl, sourceKey } from "../lib/sourceKey";
 import { readPlaylistFiles, useDropZone, type DroppedPlaylists, type PlaylistFile } from "../lib/drop";
 import { t, plural, locale } from "../lib/t";
@@ -113,6 +114,11 @@ export function SourcesView() {
               </span>
               {errors[s.id] && <span className="error-text">{errors[s.id]}</span>}
             </div>
+            {(errors[s.id] || s.kind === "xtream") && s.enabled && (
+              <button className="icon-btn" title={t("Recharger cette source")} onClick={() => void useLibrary.getState().reloadSource(s.id)}>
+                <Icon name="refresh" />
+              </button>
+            )}
             {!s.builtin && (
               <>
                 <button className="icon-btn" title={t("Modifier")} onClick={() => setEditing(s)}>
@@ -167,9 +173,26 @@ export function SourcesView() {
   );
 }
 
+/** Réglage avancé d'une source Xtream : User-Agent envoyé au serveur. */
+function UserAgentField({ value, onChange }: { value: string; onChange(v: string): void }) {
+  return (
+    <details className="field">
+      <summary className="dim small">{t("Réglage avancé : User-Agent")}</summary>
+      <label className="field">
+        {t("User-Agent envoyé au serveur (vide : {ua})", { ua: DEFAULT_XTREAM_UA })}
+        <input value={value} onChange={(e) => onChange(e.target.value)} placeholder={DEFAULT_XTREAM_UA} autoComplete="off" />
+      </label>
+      <p className="dim small">
+        {t("Utilisé par l'application sur ordinateur et Android, et sur TV Samsung quand le serveur refuse son navigateur. Une version web dans un navigateur ne peut pas changer son User-Agent.")}
+      </p>
+    </details>
+  );
+}
+
 function EditSourceDialog({ source, onClose }: { source: Source; onClose(): void }) {
   const [name, setName] = useState(source.name);
   const [epg, setEpg] = useState(source.epgUrls.join("\n"));
+  const [ua, setUa] = useState(source.kind === "xtream" ? (source.userAgent ?? "") : "");
   return (
     <Modal title={t("Modifier la source")} onClose={onClose}>
       <label className="field">
@@ -180,11 +203,13 @@ function EditSourceDialog({ source, onClose }: { source: Source; onClose(): void
         {t("Guides XMLTV supplémentaires (un par ligne)")}
         <textarea rows={3} value={epg} onChange={(e) => setEpg(e.target.value)} placeholder="https://…/guide.xml.gz" />
       </label>
+      {source.kind === "xtream" && <UserAgentField value={ua} onChange={setUa} />}
       <div className="actions">
         <button
           className="btn btn-primary"
           onClick={() => {
-            useSettings.getState().updateSource(source.id, { name, epgUrls: epg.split(/\s+/).filter(Boolean) });
+            const extra = source.kind === "xtream" ? ({ userAgent: ua.trim() || undefined } as Partial<Source>) : {};
+            useSettings.getState().updateSource(source.id, { name, epgUrls: epg.split(/\s+/).filter(Boolean), ...extra });
             useLibrary.getState().loadAll();
             onClose();
           }}
@@ -215,7 +240,7 @@ function AddSourceDialog({ onClose, initial }: { onClose(): void; initial?: Drop
       setTab("url");
     }
   });
-  const [xt, setXt] = useState({ server: "", username: "", password: "" });
+  const [xt, setXt] = useState({ server: "", username: "", password: "", userAgent: "" });
   const [jf, setJf] = useState({ server: "", username: "", password: "" });
   const [epg, setEpg] = useState("");
   const [busy, setBusy] = useState(false);
@@ -454,7 +479,7 @@ function AddSourceDialog({ onClose, initial }: { onClose(): void; initial?: Drop
               if (!newFiles.length) return setError(files.length > 1 ? t("Ces fichiers sont déjà dans vos sources.") : t("Ce fichier est déjà dans vos sources."));
               submitMany(newFiles.map((f, i) => ({ ...base, kind: "m3uText", content: f.content, id: uid(), name: numbered(f.name.replace(/\.m3u8?$/i, ""), i, newFiles.length) }) as Source));
             }
-            else submit({ kind: "xtream", ...xt, server: xt.server.trim() }, xt.server.replace(/^https?:\/\//, ""));
+            else submit({ kind: "xtream", ...xt, server: xt.server.trim(), userAgent: xt.userAgent.trim() || undefined }, xt.server.replace(/^https?:\/\//, ""));
           }}
         >
           <label className="field">
@@ -576,6 +601,7 @@ function AddSourceDialog({ onClose, initial }: { onClose(): void; initial?: Drop
                   <input required type="password" value={xt.password} onChange={(e) => setXt({ ...xt, password: e.target.value })} autoComplete="off" />
                 </label>
               </div>
+              <UserAgentField value={xt.userAgent} onChange={(userAgent) => setXt({ ...xt, userAgent })} />
             </>
           )}
           <label className="field">
