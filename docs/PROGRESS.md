@@ -40,3 +40,5 @@ Précision propriétaire : le problème est surtout sur la TV (Mac et IPTV Smart
   de l'adresse IP du foyer par le fournisseur depuis le 21/12.
 - À faire 0.11.1 : pas de réessai automatique sur un refus (403/401), erreur visible quand le bureau montre un cache
   périmé, message 403 qui parle du blocage de l'adresse.
+- 0.11.1 taguée et installée sur la TV (sans lancement) : cache périmé signalé sur bureau, pas de réessai auto sur refus.
+- Reste : vérifier les releases 0.11.0/0.11.1 publiées (latest.json + APK), nettoyage des caches.
