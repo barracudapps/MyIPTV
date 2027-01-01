@@ -93,6 +93,15 @@ const EN: Record<string, string> = {
   "Session Jellyfin expirée : reconnectez-vous à ce serveur dans Sources.": "Jellyfin session expired: sign in to this server again in Sources.",
   "Langues des chaînes en direct": "Live channel languages",
   "Comptes Xtream : seules les catégories de directs dans ces langues (ou sans langue repérée) sont chargées sur cette TV. Trop de chaînes peut ralentir la TV.": "Xtream accounts: only live categories in these languages (or with no detected language) are loaded on this TV. Too many channels can slow the TV down.",
+  "Le serveur Xtream refuse l'accès (HTTP 403), même par la connexion native de la TV avec le User-Agent « {ua} » ({detail}).": "The Xtream server refuses access (HTTP 403), even through the TV's native connection with the User-Agent \"{ua}\" ({detail}).",
+  "Serveur Xtream injoignable (réseau, adresse ou port).": "Xtream server unreachable (network, address or port).",
+  "Identifiants Xtream refusés (HTTP {status}).": "Xtream credentials refused (HTTP {status}).",
+  "Le serveur Xtream refuse l'accès (HTTP {status}) : il bloque peut-être cet appareil ou son navigateur.": "The Xtream server refuses access (HTTP {status}): it may be blocking this device or its browser.",
+  "Le serveur Xtream est indisponible (HTTP {status}).": "The Xtream server is unavailable (HTTP {status}).",
+  "Réponse inattendue du serveur Xtream (page web au lieu des données).": "Unexpected answer from the Xtream server (a web page instead of data).",
+  "Identifiants Xtream refusés ou abonnement expiré.": "Xtream credentials refused or subscription expired.",
+  "Réponse inattendue du serveur Xtream (données illisibles).": "Unexpected answer from the Xtream server (unreadable data).",
+  "Réponse vide du serveur Xtream.": "Empty answer from the Xtream server.",
 };
 
 export default EN;

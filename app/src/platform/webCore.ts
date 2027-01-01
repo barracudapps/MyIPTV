@@ -2,7 +2,8 @@ import { IdDeduper, completePrefix, dropKnownEntries, headerLine, isIptvOrgList,
 import { contentHash } from "../lib/sourceKey";
 import { whenIdle, yieldToMain } from "../lib/sched";
 import { t } from "../lib/t";
-import { readJsonArray } from "./jsonStream";
+import { readJsonText } from "./jsonStream";
+import { checkedBody, hostKey, responseFeed, xtreamHttpError, xtreamUserAgent, XtreamError, type XtreamBody, type XtreamSource } from "./xtreamHttp";
 import { channelKey, clearCache, readStamp, writeStamp, deleteCache, deleteGuide, putCache, putGuide, readCache, readGuide, resetCache, touchCache, cacheUsage, vodForCache, type CachedSource, type Codec, type GuideEntry, type SourceToCache } from "../lib/sourceCache";
 import type { Backend, CachedLoad, LoadOptions, SourcePartial } from ".";
 import { VodCatalog } from "./vodMerge";
@@ -91,9 +92,11 @@ export interface CoreEnv {
   /** Dans un Web Worker : rien à céder à l'interface, seulement aux autres requêtes. */
   worker: boolean;
   /** Événement vers l'interface (catalogue Xtream qui grandit). */
-  emit?: (sourceId: string, counts: Record<string, number>, done: boolean) => void;
+  emit?: (sourceId: string, counts: Record<string, number>, done: boolean, error?: string) => void;
   /** Journal de diagnostic vers l'interface (débogage à distance d'une TV). */
   log?: (m: string) => void;
+  /** GET natif du fil principal (TV Samsung) : User-Agent choisi, pas d'en-tête Origin. */
+  nativeGet?: (url: string, headers: Record<string, string>, onChunk: (text: string) => Promise<void> | void) => Promise<void>;
 }
 
 const SHARE_PORT = 47820;
@@ -168,11 +171,12 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
       return { label, language: language || undefined };
     },
   });
-  const catalogListeners: ((sourceId: string, counts: Record<string, number>, done: boolean) => void)[] = [];
+  const catalogListeners: ((sourceId: string, counts: Record<string, number>, done: boolean, error?: string) => void)[] = [];
   const emitCatalog = (sid: string, done: boolean) => {
     const counts = catalog.counts(sid);
-    env.emit?.(sid, counts, done);
-    catalogListeners.forEach((f) => f(sid, counts, done));
+    const error = catalogErrors.get(sid);
+    env.emit?.(sid, counts, done, error);
+    catalogListeners.forEach((f) => f(sid, counts, done, error));
   };
   /** Lecture des catalogues Xtream en cours, par source : une nouvelle lecture arrête la précédente. */
   const ingesting = new Map<string, number>();
@@ -192,31 +196,66 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
   };
   /** Lectures de catalogues Xtream en cours : le guide attend qu'elles soient finies. */
   let activeIngests = 0;
-  async function ingestXtream(source: Extract<Parameters<Backend["loadSource"]>[0], { kind: "xtream" }>) {
+  async function ingestXtream(source: Extract<Parameters<Backend["loadSource"]>[0], { kind: "xtream" }>, force = false) {
     activeIngests++;
     try {
-      await ingestXtreamNow(source);
+      await ingestXtreamNow(source, force);
     } finally {
       activeIngests--;
     }
   }
+  /** Serveurs Xtream qui refusent le navigateur de la TV : lus par la connexion native. */
+  const nativeHosts = new Set<string>();
+  /** User-Agent natif retenu par serveur (fiches des films et séries). */
+  const nativeUa = new Map<string, string>();
+  const urlHost = (url: string) => {
+    try {
+      return new URL(url).host.toLowerCase();
+    } catch {
+      return "";
+    }
+  };
   /**
-   * Requête à un serveur Xtream, avec deux nouveaux essais espacés (2 puis 8 s) avant
-   * d'abandonner : jamais de relance en boucle, un serveur qui ne répond plus n'est pas inondé.
+   * Réponse d'un serveur Xtream : `GET` ordinaire, ou requête native de la TV (User-Agent de la
+   * source, sans en-tête Origin) quand le serveur refuse le navigateur (HTTP 403). Nouveaux
+   * essais seulement sur une panne du réseau ou du serveur (2 puis 8 s) ; jamais sur un refus
+   * (401, 403, 404) : un serveur qui refuse n'est pas relancé en boucle.
    */
-  async function xtreamFetch(url: string): Promise<Response> {
+  async function xtreamGet(source: XtreamSource, action?: string): Promise<XtreamBody> {
+    const url = w.xtreamApiUrl(source.server, source.username, source.password, action);
+    const host = urlHost(url) || hostKey(source.server);
+    const viaNative = () => nativeBody(url, source);
+    if (env.nativeGet && nativeHosts.has(host)) return viaNative();
     let wait = 2000;
     for (let attempt = 0; ; attempt++) {
+      let status = 0;
       try {
         const r = await fetch(url);
-        if (r.ok) return r;
-        if (r.status === 401 || r.status === 403 || attempt >= 2) throw new Error(t("Le serveur a répondu {status}", { status: r.status }));
-      } catch (e) {
-        if (attempt >= 2) throw e;
+        if (r.ok) return checkedBody(responseFeed(r));
+        status = r.status;
+      } catch {
+        status = 0;
       }
+      if (status === 403 && env.nativeGet) {
+        note(`${action ?? "compte"}: HTTP 403 du navigateur, essai par la connexion native`);
+        nativeHosts.add(host);
+        nativeUa.set(host, xtreamUserAgent(source));
+        return viaNative();
+      }
+      const retry = status === 0 || status >= 500;
+      if (!retry || attempt >= 2) throw xtreamHttpError(status);
       await new Promise((r) => setTimeout(r, wait));
       wait *= 4;
     }
+  }
+  /** Corps lu par la connexion native de la TV ; la requête part à la première lecture. */
+  function nativeBody(url: string, source: XtreamSource): XtreamBody {
+    const ua = xtreamUserAgent(source);
+    const feed = (onText: (t: string) => Promise<void> | void) =>
+      env.nativeGet!(url, { "User-Agent": ua, Accept: "*/*" }, onText).catch((e) => {
+        throw new XtreamError(t("Le serveur Xtream refuse l'accès (HTTP 403), même par la connexion native de la TV avec le User-Agent « {ua} » ({detail}).", { ua, detail: e instanceof Error ? e.message.slice(0, 60) : "" }), "refused", 403);
+      });
+    return checkedBody(feed);
   }
 
   /**
@@ -226,7 +265,7 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
    * (des centaines d'affilée déclenchaient la protection anti-abus du serveur). Lu à chaque
    * démarrage (le catalogue ne tient pas dans le stockage d'une TV), actualisé au plus par 24 h.
    */
-  async function ingestXtreamNow(source: Extract<Parameters<Backend["loadSource"]>[0], { kind: "xtream" }>) {
+  async function ingestXtreamNow(source: Extract<Parameters<Backend["loadSource"]>[0], { kind: "xtream" }>, force: boolean) {
     const sid = source.id;
     const gen = (ingesting.get(sid) ?? 0) + 1;
     ingesting.set(sid, gen);
@@ -236,39 +275,66 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
     const age = Date.now() - last;
     // Démarrage sans catalogue : toujours lu. Catalogue déjà en mémoire : actualisé au plus une
     // fois par 24 h (jamais l'utilisateur sans ses films, jamais de lectures en rafale).
-    if (!empty && age < XTREAM_REFRESH_MS) {
+    if (!empty && age < XTREAM_REFRESH_MS && !force) {
       note(`catalogue: dernière lecture il y a ${Math.round(age / 60000)} min, pas de nouvelle lecture`);
       return;
     }
-    await writeStamp("xtream:" + sid, Date.now());
-    const { server, username, password } = source;
+    clearTimeout(ingestRetry.get(sid)?.timer);
     const output = source.output ?? "m3u8";
     let told = Date.now();
+    let failed: unknown = null;
     for (const [kind, catAction, listAction] of [
       ["movie", "get_vod_categories", "get_vod_streams"],
       ["series", "get_series_categories", "get_series"],
     ] as const) {
       if (!alive()) return;
-      let catsText = "[]";
       try {
-        catsText = await (await xtreamFetch(w.xtreamApiUrl(server, username, password, catAction))).text();
-        const r = await xtreamFetch(w.xtreamApiUrl(server, username, password, listAction));
+        const catsText = await (await xtreamGet(source, catAction)).text();
+        const body = await xtreamGet(source, listAction);
         const shelf = catalog.shelf(sid, kind);
-        await readJsonArray(r, async (batch) => {
+        await readJsonText(body.feed, async (batch) => {
           if (!alive()) return;
-          const items = kind === "movie" ? w.xtreamVodItems(server, username, password, output, sid, catsText, batch, "[]", "[]") : w.xtreamVodItems(server, username, password, output, sid, "[]", "[]", catsText, batch);
+          const items = kind === "movie" ? w.xtreamVodItems(source.server, source.username, source.password, output, sid, catsText, batch, "[]", "[]") : w.xtreamVodItems(source.server, source.username, source.password, output, sid, "[]", "[]", catsText, batch);
           shelf.add(items);
           if (Date.now() - told > 3000) (emitCatalog(sid, false), (told = Date.now()));
           await yieldToMain();
         });
         note(`${kind}: ${shelf.size} fiches`);
       } catch (e) {
-        // Serveur muet ou refus : arrêt, sans nouvel essai avant la prochaine lecture permise.
-        note(`${kind}: lecture arrêtée (${e instanceof Error ? e.message.slice(0, 60) : ""})`);
+        // Refus ou panne : arrêt de cette lecture, nouvel essai plus tard (jamais en boucle).
+        note(`${kind}: lecture arrêtée (${e instanceof Error ? e.message.slice(0, 80) : ""})`);
+        failed = e;
         break;
       }
     }
-    if (alive()) emitCatalog(sid, true);
+    if (!alive()) return;
+    if (failed) {
+      catalogErrors.set(sid, failed instanceof Error ? failed.message : String(failed));
+      scheduleIngestRetry(source, failed);
+    } else {
+      catalogErrors.delete(sid);
+      ingestRetry.delete(sid);
+      // Lecture réussie seulement : un échec ne se fige jamais dans le cache.
+      await writeStamp("xtream:" + sid, Date.now()).catch(() => undefined);
+    }
+    emitCatalog(sid, true);
+  }
+  /** Catalogue Xtream en échec : message montré sur la source (refus, identifiants, réseau). */
+  const catalogErrors = new Map<string, string>();
+  /** Nouveaux essais d'un catalogue en échec : 2, 10, 30 puis 60 min, une requête à chaque fois. */
+  const INGEST_RETRY_MIN = [2, 10, 30, 60];
+  const ingestRetry = new Map<string, { attempt: number; timer?: ReturnType<typeof setTimeout> }>();
+  function scheduleIngestRetry(source: Extract<Parameters<Backend["loadSource"]>[0], { kind: "xtream" }>, e: unknown) {
+    const sid = source.id;
+    const st = ingestRetry.get(sid) ?? { attempt: 0 };
+    clearTimeout(st.timer);
+    // Identifiants refusés : rien à espérer d'un nouvel essai, l'utilisateur corrige la source.
+    if (e instanceof XtreamError && e.failure === "credentials") return;
+    if (st.attempt >= INGEST_RETRY_MIN.length) return void note("catalogue: plus de nouvel essai avant « Recharger »");
+    const min = INGEST_RETRY_MIN[st.attempt++];
+    note(`catalogue: nouvel essai dans ${min} min`);
+    st.timer = setTimeout(() => void ingestXtream(source, true), min * 60_000);
+    ingestRetry.set(sid, st);
   }
 
   /** Octets rangés par source (tenue du budget sur TV). */
@@ -369,14 +435,6 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
     }
     return keys;
   };
-
-  async function fetchText(url: string): Promise<string> {
-    const r = await fetch(url).catch(() => {
-      throw new Error(t("Téléchargement impossible (le serveur n'autorise peut-être pas l'accès depuis le navigateur)."));
-    });
-    if (!r.ok) throw new Error(t("Le serveur a répondu {status}", { status: r.status }));
-    return r.text();
-  }
 
   async function fetchJson(url: string, headers?: Record<string, string>): Promise<string> {
     const r = await fetch(url, headers ? { headers } : undefined).catch(() => {
@@ -492,11 +550,12 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
       case "xtream": {
         const { server, username, password } = source;
         const output = source.output ?? "m3u8";
-        const api = (action: string) => fetchText(w.xtreamApiUrl(server, username, password, action)).catch(() => "[]");
         // Films et séries d'abord (priorité du propriétaire) : leur lecture démarre avant celle
         // des directs et se poursuit en arrière-plan.
         if (onPartial || !opts?.hash) void ingestXtream(source);
-        const cats = await api("get_live_categories");
+        // Catégories des directs : un refus (403, identifiants) arrête ici avec son message,
+        // au lieu d'une liste vide et d'une requête de plus pour le constater.
+        const cats = await (await xtreamGet(source, "get_live_categories")).text();
         let channels: Channel[] = [];
         if (env.tv) {
           // TV : directs lus par catégorie, seulement celles dans les langues des profils (ou sans
@@ -519,25 +578,20 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
           // catégories retenues sont gardés.
           const keep = new Set(kept.map((c) => String(c.category_name ?? "")));
           try {
-            const r = await xtreamFetch(w.xtreamApiUrl(server, username, password, "get_live_streams"));
-            await readJsonArray(r, async (batch) => {
+            const body = await xtreamGet(source, "get_live_streams");
+            await readJsonText(body.feed, async (batch) => {
               const part = w.xtreamChannels(server, username, password, output, sid, cats, batch).filter((ch) => !ch.group || keep.has(ch.group));
               for (const ch of part) channels.push(ch);
               if (onPartial && part.length) onPartial({ channels: part, done: 0, total: 0 });
               await pause();
             });
           } catch (e) {
-            note(`directs: lecture arrêtée (${e instanceof Error ? e.message.slice(0, 60) : ""})`);
+            note(`directs: lecture arrêtée (${e instanceof Error ? e.message.slice(0, 80) : ""})`);
+            if (!channels.length) throw e;
           }
         } else {
-          const streams = await api("get_live_streams");
+          const streams = await (await xtreamGet(source, "get_live_streams")).text();
           channels = w.xtreamChannels(server, username, password, output, sid, cats, streams);
-        }
-        // Films et séries lus ensuite par catégorie, en colonnes compactes (ingestXtream) : en
-        // une fois, des centaines de milliers de fiches ne tenaient pas en mémoire sur TV.
-        if (!channels.length) {
-          const probe = await api("get_vod_categories");
-          if (probe === "[]") throw new Error(t("Serveur Xtream injoignable ou identifiants refusés."));
         }
         return { channels, epgUrls: [w.xtreamXmltvUrl(server, username, password)], vod: [], xtream: true };
       }
@@ -618,6 +672,9 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
     switch (plan.kind) {
       case "xtream-series":
       case "xtream-movie":
+        // Serveur qui refuse le navigateur de la TV : la fiche passe aussi par la connexion native.
+        if (env.nativeGet && nativeHosts.has(urlHost(plan.url!))) return w.detailBuild(item, await checkedBody((f) => env.nativeGet!(plan.url!, { "User-Agent": nativeUa.get(urlHost(plan.url!)) ?? xtreamUserAgent({}), Accept: "*/*" }, f), false).text());
+        return w.detailBuild(item, await fetchJson(plan.url!));
       case "archive":
         return w.detailBuild(item, await fetchJson(plan.url!));
       case "jellyfin":
@@ -762,6 +819,12 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
       }
       restored = g;
       return { channels: 0, programmes: g.programmes, errors: [] };
+    },
+    async forgetSource(id) {
+      clearTimeout(ingestRetry.get(id)?.timer);
+      ingestRetry.delete(id);
+      catalogErrors.delete(id);
+      await writeStamp("xtream:" + id, 0).catch(() => undefined);
     },
     async diag() {
       const m = jsMemory["../wasm-js/iptv_core_bg.wasm.js"];

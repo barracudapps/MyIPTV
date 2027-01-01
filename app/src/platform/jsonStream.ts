@@ -95,3 +95,21 @@ export async function readJsonArray(r: Response, onBatch: (json: string) => Prom
   splitter.flush();
   await drain();
 }
+
+/**
+ * Même découpage, depuis une source de texte qui rend ses morceaux un à un (requête native de
+ * la TV) : `feed` appelle `onText` pour chaque morceau et attend son traitement.
+ */
+export async function readJsonText(feed: (onText: (text: string) => Promise<void>) => Promise<void>, onBatch: (json: string) => Promise<void> | void, size = 400): Promise<void> {
+  const queue: string[] = [];
+  const splitter = new JsonArraySplitter((json) => queue.push(json), size);
+  const drain = async () => {
+    while (queue.length) await onBatch(queue.shift()!);
+  };
+  await feed(async (text) => {
+    splitter.push(text);
+    await drain();
+  });
+  splitter.flush();
+  await drain();
+}

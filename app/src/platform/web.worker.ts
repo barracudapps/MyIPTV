@@ -8,7 +8,7 @@
 import "./workerPolyfills";
 import { createWebCore, loadWasm } from "./webCore";
 import { setUiLanguageQuiet } from "../lib/t";
-import { isCallbackRef, type Call, type Init, type Reply } from "./workerProtocol";
+import { isCallbackRef, type Call, type Init, type NativeChunk, type Reply } from "./workerProtocol";
 import type { Backend } from ".";
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
@@ -36,11 +36,34 @@ async function run(c: Call) {
   }
 }
 
-scope.onmessage = (ev: MessageEvent<Init | Call>) => {
+/** Requêtes natives en cours (fil principal) : morceau reçu -> traitement puis demande du suivant. */
+const natives = new Map<number, { chunk: (t: string) => Promise<void> | void; ok: () => void; ko: (e: Error) => void }>();
+let nativeSeq = 0;
+function nativeGet(url: string, headers: Record<string, string>, onChunk: (t: string) => Promise<void> | void): Promise<void> {
+  return new Promise((ok, ko) => {
+    const rid = ++nativeSeq;
+    natives.set(rid, { chunk: onChunk, ok, ko });
+    post({ ev: "nget", rid, url, headers });
+  });
+}
+function onNative(d: NativeChunk) {
+  const n = natives.get(d.nget);
+  if (!n) return;
+  if (d.error != null) (natives.delete(d.nget), n.ko(new Error(d.error)));
+  else if (d.done) (natives.delete(d.nget), n.ok());
+  else
+    void Promise.resolve(n.chunk(d.chunk ?? "")).then(
+      () => post({ ev: "nnext", rid: d.nget }),
+      (e) => (natives.delete(d.nget), n.ko(e instanceof Error ? e : new Error(String(e))), post({ ev: "nnext", rid: -d.nget })),
+    );
+}
+
+scope.onmessage = (ev: MessageEvent<Init | Call | NativeChunk>) => {
   const d = ev.data;
+  if ("nget" in d) return onNative(d);
   if ("init" in d) {
     setUiLanguageQuiet(d.lang);
-    core = loadWasm(d.wasmUrl).then((w) => createWebCore(w, { tv: d.tv, worker: true, emit: (sid, counts, done) => post({ ev: "catalog", sid, counts, done }), log: (m) => post({ ev: "log", m }) }));
+    core = loadWasm(d.wasmUrl).then((w) => createWebCore(w, { tv: d.tv, worker: true, emit: (sid, counts, done, error) => post({ ev: "catalog", sid, counts, done, error }), log: (m) => post({ ev: "log", m }), nativeGet: d.native ? nativeGet : undefined }));
     core.then(
       () => post({ ready: true }),
       (e) => post({ fatal: e instanceof Error ? e.message : String(e) }),

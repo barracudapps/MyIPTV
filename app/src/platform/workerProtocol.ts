@@ -9,6 +9,8 @@ export interface Init {
   wasmUrl?: string;
   tv: boolean;
   lang: "fr" | "en";
+  /** Requêtes HTTP natives possibles sur le fil principal (TV Samsung, voir tizenHttp.ts). */
+  native?: boolean;
 }
 
 export interface Call {
@@ -17,7 +19,17 @@ export interface Call {
   a: unknown[];
 }
 
-export type Reply = { ev: "catalog"; sid: string; counts: Record<string, number>; done: boolean } | { ev: "log"; m: string } | { id: number; r: unknown } | { id: number; e: string } | { id: number; cb: number; v: unknown } | { ready: true } | { fatal: string };
+/**
+ * Requête HTTP native demandée par le Worker au fil principal (`nget`), dont le corps revient
+ * par morceaux : le Worker réclame le suivant (`nnext`) une fois le précédent traité.
+ */
+export interface NativeChunk {
+  nget: number;
+  chunk?: string;
+  done?: true;
+  error?: string;
+}
+export type Reply = { ev: "nget"; rid: number; url: string; headers: Record<string, string> } | { ev: "nnext"; rid: number } | { ev: "catalog"; sid: string; counts: Record<string, number>; done: boolean; error?: string } | { ev: "log"; m: string } | { id: number; r: unknown } | { id: number; e: string } | { id: number; cb: number; v: unknown } | { ready: true } | { fatal: string };
 
 export interface CallbackRef {
   __cb: number;

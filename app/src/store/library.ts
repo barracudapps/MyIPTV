@@ -34,6 +34,8 @@ interface LibraryState {
   sourceCounts: Record<string, number>;
 
   loadAll(force?: boolean): Promise<void>;
+  /** Relit une seule source tout de suite (bouton « Recharger cette source »). */
+  reloadSource(id: string): Promise<void>;
   loadEpg(force?: boolean): Promise<void>;
   ensureProgrammes(channels: Channel[], from: number, to: number): Promise<void>;
 }
@@ -123,6 +125,26 @@ let catalogHooked = false;
  * ceux du chargement (la lecture des films commence avant la fin de celle des directs).
  */
 const catalogCounts = new Map<string, Record<string, number>>();
+/** Catalogues Xtream en échec (lus en arrière-plan), avec leur message. */
+const catalogErrors = new Map<string, string>();
+/**
+ * Sources en échec relues plus tard, une à la fois : 1, 5, 15 puis 60 min. Un échec ne se fige
+ * pas (la source est retentée), et un serveur qui refuse n'est pas relancé en rafale.
+ */
+const RETRY_MIN = [1, 5, 15, 60];
+const retries = new Map<string, { attempt: number; timer?: ReturnType<typeof setTimeout> }>();
+function scheduleRetry(id: string, reload: () => void) {
+  const st = retries.get(id) ?? { attempt: 0 };
+  if (st.timer || st.attempt >= RETRY_MIN.length) return;
+  const min = RETRY_MIN[st.attempt++];
+  st.timer = setTimeout(() => {
+    st.timer = undefined;
+    const r = loaded.get(id);
+    if (r?.error) loaded.delete(id);
+    reload();
+  }, min * 60_000);
+  retries.set(id, st);
+}
 
 /** Ce qui change le contenu d'une source (pas son nom ni son état d'affichage). */
 function sourceSignature(s: Source): string {
@@ -185,6 +207,7 @@ function publish(set: (fn: (s: LibraryState) => Partial<LibraryState>) => void, 
     const r = loaded.get(s.id) ?? (partial ? { channels: partial, shared: [] as string[], epgUrls: [] as string[], vodCounts: {} as Record<string, number>, error: undefined } : undefined);
     if (!r) continue;
     if (r.error) errors[s.id] = r.error;
+    else if (catalogErrors.has(s.id)) errors[s.id] = catalogErrors.get(s.id)!;
     // Listes intégrées : un flux servi depuis une adresse IP brute est le plus souvent un relais
     // non officiel d'une chaîne ; écarté sauf choix contraire de l'utilisateur. Résultat gardé
     // par source : des milliers de chaînes à refiltrer à chaque affichage coûtaient sur TV.
@@ -276,8 +299,20 @@ export const useLibrary = create<LibraryState>()((set, get) => ({
     if (backend.onCatalog && !catalogHooked) {
       catalogHooked = true;
       // Catalogue Xtream qui grandit : seuls les nombres changent, la liste des chaînes n'est pas refaite.
-      backend.onCatalog((id, counts) => {
+      backend.onCatalog((id, counts, done, error) => {
         catalogCounts.set(id, counts);
+        if (done) {
+          const had = catalogErrors.get(id);
+          if (error) catalogErrors.set(id, error);
+          else catalogErrors.delete(id);
+          if (had !== error)
+            set((st) => {
+              const errors = { ...st.errors };
+              if (error) errors[id] = error;
+              else if (!loaded.get(id)?.error) delete errors[id];
+              return { errors };
+            });
+        }
         const on = new Set(useSettings.getState().sources.filter((x) => x.enabled).map((x) => x.id));
         const vodCounts: Record<string, number> = {};
         const add = (c: Record<string, number>) => Object.entries(c).forEach(([k, n]) => (vodCounts[k] = (vodCounts[k] ?? 0) + n));
@@ -421,6 +456,8 @@ export const useLibrary = create<LibraryState>()((set, get) => ({
             const entry: LoadedSource = { signature: sourceSignature(src), channels: own, shared, epgUrls: r.epgUrls, vodCounts: r.vodCounts ?? {}, fetchedAt: Date.now(), hash: r.hash };
             release(before);
             loaded.set(src.id, entry);
+            const rt = retries.get(src.id);
+            if (rt) (clearTimeout(rt.timer), retries.delete(src.id));
             if (iptvOrg(src)) claim(entry);
             changed = true;
           } catch (e) {
@@ -429,6 +466,8 @@ export const useLibrary = create<LibraryState>()((set, get) => ({
               loaded.set(src.id, { signature: sourceSignature(src), channels: [], shared: [], epgUrls: [], vodCounts: {}, fetchedAt: Date.now(), error: errorMessage(e) });
               release(before);
               changed = true;
+              // Nouvel essai plus tard, avec un recul progressif (pas de rafale).
+              if (src.kind === "xtream" || src.kind === "m3uUrl") scheduleRetry(src.id, () => void get().loadAll());
             }
           } finally {
             partials.delete(src.id);
@@ -484,6 +523,17 @@ export const useLibrary = create<LibraryState>()((set, get) => ({
     }
   },
 
+  async reloadSource(id: string) {
+    const rt = retries.get(id);
+    if (rt) (clearTimeout(rt.timer), retries.delete(id));
+    catalogErrors.delete(id);
+    const r = loaded.get(id);
+    if (r) (loaded.delete(id), release(r));
+    const backend = await getBackend();
+    // Catalogue Xtream relu lui aussi (le cœur oublie sa dernière lecture de cette source).
+    await backend.forgetSource?.(id).catch(() => undefined);
+    await get().loadAll();
+  },
   async loadEpg(force = false) {
     const urls = get().epgUrls;
     if (!urls.length) {

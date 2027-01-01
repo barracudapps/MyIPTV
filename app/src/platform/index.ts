@@ -141,7 +141,9 @@ export interface Backend {
    * Version web : catalogue Xtream lu catégorie par catégorie en arrière-plan ; `cb` reçoit les
    * nombres de contenus de la source au fil de la lecture (`done` à la fin).
    */
-  onCatalog?(cb: (sourceId: string, counts: Record<string, number>, done: boolean) => void): void;
+  onCatalog?(cb: (sourceId: string, counts: Record<string, number>, done: boolean, error?: string) => void): void;
+  /** Version web : oublie la dernière lecture et les essais en attente d'une source (« Recharger »). */
+  forgetSource?(id: string): Promise<void>;
   /** Diagnostic du cœur de la version web (mémoire, sources gardées). */
   diag?(): Promise<{ memory: number; sources: number; catalogues: number; owners: number; ingests?: number; xlog?: string[] }>;
   /** Place occupée par le cache (données retéléchargeables). */
