@@ -197,5 +197,10 @@ export function xtreamClient(o: {
       const ua = o.nativeGet ? nativeUa.get(urlHost(url)) : undefined;
       return ua ? nativeBody(url, ua, false) : null;
     },
+    /** Corps brut (guide XMLTV) d'un serveur lu par la connexion native, sinon `null`. */
+    nativeRaw(url: string): Feed | null {
+      const ua = o.nativeGet ? nativeUa.get(urlHost(url)) : undefined;
+      return ua ? (onText) => o.nativeGet!(url, { "User-Agent": ua, Accept: "*/*" }, onText) : null;
+    },
   };
 }

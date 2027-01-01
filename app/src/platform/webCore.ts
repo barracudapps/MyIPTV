@@ -850,6 +850,24 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
       for (const url of list) {
         if (!current()) break;
         try {
+          // Guide d'un serveur Xtream qui refuse le navigateur de la TV : connexion native.
+          const raw = xtream.nativeRaw(url);
+          if (raw) {
+            const enc = new TextEncoder();
+            await raw(async (text) => {
+              const bytes = enc.encode(text);
+              for (let i = 0; i < bytes.length; i += EPG_FEED) {
+                if (!current()) throw new Error("abandon");
+                w.epgFeed(bytes.subarray(i, i + EPG_FEED));
+                await pause();
+              }
+            });
+            if (!current()) throw new Error("abandon");
+            programmes += w.epgEnd();
+            prints.push("");
+            if (!staged) onProgress?.({ channels: 0, programmes, errors });
+            continue;
+          }
           const r = await fetch(url);
           if (r.status === 404 || r.status === 410) {
             missing.push(url);

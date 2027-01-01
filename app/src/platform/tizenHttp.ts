@@ -36,8 +36,8 @@ export function nativeHttpAvailable(): boolean {
 
 /** Dossier de l'application pour les fichiers temporaires (aucun privilège de stockage partagé). */
 const FOLDER = "wgt-private-tmp";
-/** Caractères lus d'un seul tenant (~0,5 Mo de JSON). */
-const READ_CHARS = 256 * 1024;
+/** Caractères lus d'un seul tenant (fil de l'interface : des lectures courtes). */
+const READ_CHARS = 128 * 1024;
 let seq = 0;
 
 /** Erreur d'une requête native : le système ne donne pas le code HTTP, seulement son message. */
@@ -71,11 +71,12 @@ export async function nativeGet(url: string, headers: Record<string, string>, on
   const z = tizenApi();
   if (!z || !nativeHttpAvailable()) throw new NativeHttpError("unavailable");
   const name = `myiptv-${Date.now()}-${++seq}.json`;
-  await download(z, url, headers, name);
+  const path = await download(z, url, headers, name);
   const dir = await folder(z);
   let file: TizenFile | null = null;
   try {
-    file = dir.resolve(name);
+    // Nom réel rendu par le système (il peut en ajouter un numéro si le fichier existait).
+    file = dir.resolve(path.split("/").pop() || name);
     const stream = await new Promise<TizenStream>((ok, ko) => file!.openStream("r", ok, ko, "UTF-8"));
     try {
       while (!stream.eof) {
@@ -87,7 +88,7 @@ export async function nativeGet(url: string, headers: Record<string, string>, on
       stream.close();
     }
   } finally {
-    const path = file ? file.fullPath : "";
-    if (path) await new Promise<void>((done) => dir.deleteFile(path, done, () => done()));
+    const full = file ? file.fullPath : "";
+    if (full) await new Promise<void>((done) => dir.deleteFile(full, done, () => done()));
   }
 }
