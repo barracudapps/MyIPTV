@@ -371,8 +371,11 @@ kbd { background: var(--surface-2); border: 1px solid var(--border); border-radi
 .vod-grid.shape-square { grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); }
 .vod-grid.shape-landscape { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
 .vod-grid.compact { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); }
-.vod-card { display: flex; flex-direction: column; gap: 4px; text-align: left; min-width: 0; border-radius: var(--radius); }
-.vod-poster { position: relative; display: block; aspect-ratio: 2 / 3; border-radius: var(--radius); overflow: hidden; background: var(--surface-2); border: 1px solid var(--border); transition: transform .15s, box-shadow .15s; }
+/* Un <button> se règle sur son contenu : la carte prend toute sa colonne, quelle que soit l'affiche. */
+.vod-card { display: flex; flex-direction: column; gap: 4px; text-align: left; width: 100%; min-width: 0; border-radius: var(--radius); }
+/* Largeur explicite : dans la carte (flex en colonne), une boîte à aspect-ratio sans largeur
+   définie prenait celle de son image (affiches énormes ou minuscules, 0.11.0 sur macOS). */
+.vod-poster { position: relative; display: block; width: 100%; align-self: stretch; flex: none; aspect-ratio: 2 / 3; border-radius: var(--radius); overflow: hidden; background: var(--surface-2); border: 1px solid var(--border); transition: transform .15s, box-shadow .15s; }
 .shape-square .vod-poster, .vod-card.shape-square .vod-poster { aspect-ratio: 1; }
 .shape-landscape .vod-poster, .vod-card.shape-landscape .vod-poster { aspect-ratio: 16 / 9; }
 .vod-card:hover .vod-poster, .vod-card:focus-visible .vod-poster { transform: translateY(-3px) scale(1.02); box-shadow: 0 12px 30px rgba(0,0,0,.35); border-color: var(--accent); }
