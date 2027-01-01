@@ -40,14 +40,12 @@ export const VodCard = memo(function VodCard({ item, progress }: { item: VodItem
   return (
     <button className={`vod-card shape-${meta.shape}`} onClick={() => openItem(item)} title={item.year ? `${item.title} (${item.year})` : item.title} {...preview}>
       <span className="vod-poster">
-        {item.poster && !broken ? (
-          <LazyImg src={item.poster} alt="" referrerPolicy="no-referrer" onError={() => setBroken(true)} />
-        ) : (
-          <span className="vod-poster-fallback">
-            <Icon name={meta.icon} size={34} />
-            <span>{item.title}</span>
-          </span>
-        )}
+        {/* Repli toujours dessous : visible tant que l'affiche manque, charge ou a échoué. */}
+        <span className="vod-poster-fallback">
+          <Icon name={meta.icon} size={34} />
+          <span>{item.title}</span>
+        </span>
+        {item.poster && !broken && <LazyImg src={item.poster} alt="" referrerPolicy="no-referrer" onError={() => setBroken(true)} />}
         {fav && <span className="vod-fav"><Icon name="heart" size={14} filled /></span>}
         <LangBadge langs={item.languages} />
         {item.rating ? <span className="vod-rating">★ {item.rating.toFixed(1)}</span> : null}

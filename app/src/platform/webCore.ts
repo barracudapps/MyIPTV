@@ -3,7 +3,7 @@ import { contentHash } from "../lib/sourceKey";
 import { whenIdle, yieldToMain } from "../lib/sched";
 import { t } from "../lib/t";
 import { readJsonText } from "./jsonStream";
-import { checkedBody, hostKey, responseFeed, xtreamHttpError, xtreamUserAgent, XtreamError, type XtreamBody, type XtreamSource } from "./xtreamHttp";
+import { xtreamClient, XtreamError } from "./xtreamHttp";
 import { channelKey, clearCache, readStamp, writeStamp, deleteCache, deleteGuide, putCache, putGuide, readCache, readGuide, resetCache, touchCache, cacheUsage, vodForCache, type CachedSource, type Codec, type GuideEntry, type SourceToCache } from "../lib/sourceCache";
 import type { Backend, CachedLoad, LoadOptions, SourcePartial } from ".";
 import { VodCatalog } from "./vodMerge";
@@ -204,59 +204,9 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
       activeIngests--;
     }
   }
-  /** Serveurs Xtream qui refusent le navigateur de la TV : lus par la connexion native. */
-  const nativeHosts = new Set<string>();
-  /** User-Agent natif retenu par serveur (fiches des films et séries). */
-  const nativeUa = new Map<string, string>();
-  const urlHost = (url: string) => {
-    try {
-      return new URL(url).host.toLowerCase();
-    } catch {
-      return "";
-    }
-  };
-  /**
-   * Réponse d'un serveur Xtream : `GET` ordinaire, ou requête native de la TV (User-Agent de la
-   * source, sans en-tête Origin) quand le serveur refuse le navigateur (HTTP 403). Nouveaux
-   * essais seulement sur une panne du réseau ou du serveur (2 puis 8 s) ; jamais sur un refus
-   * (401, 403, 404) : un serveur qui refuse n'est pas relancé en boucle.
-   */
-  async function xtreamGet(source: XtreamSource, action?: string): Promise<XtreamBody> {
-    const url = w.xtreamApiUrl(source.server, source.username, source.password, action);
-    const host = urlHost(url) || hostKey(source.server);
-    const viaNative = () => nativeBody(url, source);
-    if (env.nativeGet && nativeHosts.has(host)) return viaNative();
-    let wait = 2000;
-    for (let attempt = 0; ; attempt++) {
-      let status = 0;
-      try {
-        const r = await fetch(url);
-        if (r.ok) return checkedBody(responseFeed(r));
-        status = r.status;
-      } catch {
-        status = 0;
-      }
-      if (status === 403 && env.nativeGet) {
-        note(`${action ?? "compte"}: HTTP 403 du navigateur, essai par la connexion native`);
-        nativeHosts.add(host);
-        nativeUa.set(host, xtreamUserAgent(source));
-        return viaNative();
-      }
-      const retry = status === 0 || status >= 500;
-      if (!retry || attempt >= 2) throw xtreamHttpError(status);
-      await new Promise((r) => setTimeout(r, wait));
-      wait *= 4;
-    }
-  }
-  /** Corps lu par la connexion native de la TV ; la requête part à la première lecture. */
-  function nativeBody(url: string, source: XtreamSource): XtreamBody {
-    const ua = xtreamUserAgent(source);
-    const feed = (onText: (t: string) => Promise<void> | void) =>
-      env.nativeGet!(url, { "User-Agent": ua, Accept: "*/*" }, onText).catch((e) => {
-        throw new XtreamError(t("Le serveur Xtream refuse l'accès (HTTP 403), même par la connexion native de la TV avec le User-Agent « {ua} » ({detail}).", { ua, detail: e instanceof Error ? e.message.slice(0, 60) : "" }), "refused", 403);
-      });
-    return checkedBody(feed);
-  }
+  /** Requêtes aux serveurs Xtream (refus du navigateur de la TV : connexion native). */
+  const xtream = xtreamClient({ urlOf: (x, action) => w.xtreamApiUrl(x.server, x.username, x.password, action), nativeGet: env.nativeGet, note });
+  const xtreamGet = xtream.get;
 
   /**
    * Films et séries d'un compte Xtream : la liste complète de chaque section en une requête,
@@ -673,7 +623,7 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
       case "xtream-series":
       case "xtream-movie":
         // Serveur qui refuse le navigateur de la TV : la fiche passe aussi par la connexion native.
-        if (env.nativeGet && nativeHosts.has(urlHost(plan.url!))) return w.detailBuild(item, await checkedBody((f) => env.nativeGet!(plan.url!, { "User-Agent": nativeUa.get(urlHost(plan.url!)) ?? xtreamUserAgent({}), Accept: "*/*" }, f), false).text());
+        if (xtream.native(plan.url!)) return w.detailBuild(item, await xtream.native(plan.url!)!.text());
         return w.detailBuild(item, await fetchJson(plan.url!));
       case "archive":
         return w.detailBuild(item, await fetchJson(plan.url!));

@@ -290,7 +290,7 @@ export function FunLayer() {
       {bursts.map((b) => (
         <div key={b} className="confetti">
           {Array.from({ length: 36 }, (_, i) => (
-            <span key={i} style={{ left: `${(i * 37) % 100}%`, background: `hsl(${(i * 47) % 360} 90% 60%)`, animationDelay: `${(i % 6) * 0.04}s`, ["--dx" as string]: `${((i * 53) % 120) - 60}px` }} />
+            <span key={i} style={{ left: `${(i * 37) % 100}%`, background: `hsl(${(i * 47) % 360}, 90%, 60%)`, animationDelay: `${(i % 6) * 0.04}s`, ["--dx" as string]: `${((i * 53) % 120) - 60}px` }} />
           ))}
         </div>
       ))}

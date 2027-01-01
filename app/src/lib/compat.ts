@@ -174,8 +174,30 @@ function exposeRgbVars() {
 }
 
 /** À appeler avant le premier rendu. */
+/**
+ * `IntersectionObserverEntry.isIntersecting` (Chromium 58) : absent sur Tizen 4 (Chromium 56,
+ * mesuré le 01/01/2027), où seul `intersectionRatio` existe. Sans lui, aucune image différée ne
+ * se chargeait sur la TV (affiches, logos) et les grilles ne se prolongeaient pas au défilement.
+ * Une cible de surface nulle (sentinelle) compte comme visible si elle touche la zone observée.
+ */
+export function polyfillIntersecting() {
+  const E = (w as unknown as { IntersectionObserverEntry?: { prototype: object } }).IntersectionObserverEntry;
+  if (!E || "isIntersecting" in E.prototype) return;
+  Object.defineProperty(E.prototype, "isIntersecting", {
+    configurable: true,
+    get(this: IntersectionObserverEntry) {
+      if (this.intersectionRatio > 0) return true;
+      const b = this.boundingClientRect;
+      const r = this.rootBounds;
+      if (!r || (b.width > 0 && b.height > 0)) return false;
+      return b.top <= r.bottom && b.bottom >= r.top && b.left <= r.right && b.right >= r.left;
+    },
+  });
+}
+
 export function installCompat() {
   polyfillDom();
+  polyfillIntersecting();
   if (typeof w.ResizeObserver !== "function") polyfillResizeObserver();
   if (isTvDevice) {
     root.classList.add("tv");

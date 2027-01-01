@@ -952,6 +952,11 @@ html[data-fx="luxe"][data-motion="off"] .btn, html[data-fx="luxe"][data-motion="
 
 /* Images chargées à la demande : la place est gardée, l'image apparaît en fondu. */
 .lazy-img { display: block; width: 100%; height: 100%; }
+.vod-poster > .lazy-img { position: absolute; top: 0; left: 0; }
+.vod-poster > .lazy-img.ready { background: var(--surface-2); }
+.logo { position: relative; }
+.logo-wait { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; color: var(--text-dim); font-weight: 600; opacity: .5; }
+.logo .lazy-img { position: relative; }
 .lazy-img img { width: 100%; height: 100%; display: block; opacity: 0; transition: opacity .25s ease-out; }
 .logo .lazy-img { width: 86%; height: 86%; }
 .lazy-img.ready img { opacity: 1; }
@@ -1570,7 +1575,7 @@ html.tv .tv-keys > span { display: inline-flex; align-items: center; margin-left
   .vod-poster { height: 0; padding-top: 150%; }
   .shape-square .vod-poster, .vod-card.shape-square .vod-poster { padding-top: 100%; }
   .shape-landscape .vod-poster, .vod-card.shape-landscape .vod-poster { padding-top: 56.25%; }
-  .vod-poster > .lazy-img, .vod-poster > img { position: absolute; top: 0; left: 0; }
+  .vod-poster > .lazy-img, .vod-poster > img, .vod-poster > .vod-poster-fallback { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
   .player-slot, .trailer, .layout-2 .mv-tile { position: relative; height: 0; padding-top: 56.25%; }
   .player-slot > *, .trailer > iframe { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
   .live-player-top .player-slot { height: 100%; padding-top: 0; width: 62%; }

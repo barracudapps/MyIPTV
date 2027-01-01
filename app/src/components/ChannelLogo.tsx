@@ -24,12 +24,16 @@ export function ChannelLogo({ channel, size = 40 }: { channel: Channel; size?: n
   if (channel.logo && !failed) {
     return (
       <span className="logo" style={box}>
+        {/* Initiales discrètes tant que le logo n'est pas arrivé (ou hors de l'écran). */}
+        <span className="logo-wait" style={{ fontSize: size * 0.32 }} aria-hidden>
+          {initials(channel.name) || "TV"}
+        </span>
         <LazyImg src={channel.logo} alt="" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
       </span>
     );
   }
   return (
-    <span className="logo logo-fallback" style={{ ...box, background: `hsl(${hue(channel.name)} 45% 32%)`, fontSize: size * 0.36 }}>
+    <span className="logo logo-fallback" style={{ ...box, background: `hsl(${hue(channel.name)}, 45%, 32%)`, fontSize: size * 0.36 }}>
       {initials(channel.name) || "TV"}
     </span>
   );

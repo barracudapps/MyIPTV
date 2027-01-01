@@ -126,3 +126,76 @@ export function checkedBody(raw: Feed, array = true): XtreamBody {
     },
   };
 }
+
+export type NativeGet = (url: string, headers: Record<string, string>, onChunk: (text: string) => Promise<void> | void) => Promise<void>;
+
+const urlHost = (url: string) => {
+  try {
+    return new URL(url).host.toLowerCase();
+  } catch {
+    return "";
+  }
+};
+
+/**
+ * Client Xtream : `GET` ordinaire, ou requête native de la TV (User-Agent de la source, sans
+ * en-tête Origin) quand le serveur refuse le navigateur (HTTP 403) ; le serveur est ensuite lu
+ * ainsi pour le reste de la session. Nouveaux essais seulement sur une panne du réseau ou du
+ * serveur (2 puis 8 s) ; jamais sur un refus (401, 403, 404) : pas de relance en boucle.
+ */
+export function xtreamClient(o: {
+  urlOf(source: XtreamSource, action?: string): string;
+  nativeGet?: NativeGet;
+  note?(m: string): void;
+  fetch?: typeof fetch;
+  sleep?(ms: number): Promise<void>;
+}) {
+  const doFetch = o.fetch ?? ((u: string) => fetch(u));
+  const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  /** Serveurs qui refusent le navigateur, avec le User-Agent natif retenu. */
+  const nativeUa = new Map<string, string>();
+
+  function nativeBody(url: string, ua: string, array = true): XtreamBody {
+    const feed = (onText: (t: string) => Promise<void> | void) =>
+      o.nativeGet!(url, { "User-Agent": ua, Accept: "*/*" }, onText).catch((e) => {
+        throw new XtreamError(t("Le serveur Xtream refuse l'accès (HTTP 403), même par la connexion native de la TV avec le User-Agent « {ua} » ({detail}).", { ua, detail: e instanceof Error ? e.message.slice(0, 60) : "" }), "refused", 403);
+      });
+    return checkedBody(feed, array);
+  }
+
+  async function get(source: XtreamSource, action?: string): Promise<XtreamBody> {
+    const url = o.urlOf(source, action);
+    const host = urlHost(url) || hostKey(source.server);
+    const ua = xtreamUserAgent(source);
+    if (o.nativeGet && nativeUa.has(host)) return nativeBody(url, ua);
+    let wait = 2000;
+    for (let attempt = 0; ; attempt++) {
+      let status = 0;
+      try {
+        const r = await doFetch(url);
+        if (r.ok) return checkedBody(responseFeed(r));
+        status = r.status;
+      } catch {
+        status = 0;
+      }
+      if (status === 403 && o.nativeGet) {
+        o.note?.(`${action ?? "compte"}: HTTP 403 du navigateur, essai par la connexion native`);
+        nativeUa.set(host, ua);
+        return nativeBody(url, ua);
+      }
+      const retry = status === 0 || status >= 500;
+      if (!retry || attempt >= 2) throw xtreamHttpError(status);
+      await sleep(wait);
+      wait *= 4;
+    }
+  }
+
+  return {
+    get,
+    /** Fiche d'un serveur lu par la connexion native (sinon `null` : lecture ordinaire). */
+    native(url: string): XtreamBody | null {
+      const ua = o.nativeGet ? nativeUa.get(urlHost(url)) : undefined;
+      return ua ? nativeBody(url, ua, false) : null;
+    },
+  };
+}
