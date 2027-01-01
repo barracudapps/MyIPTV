@@ -4,6 +4,14 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), ver
 
 ## [Non publié]
 
+## [0.11.1] - 2027-01-01
+
+### Corrigé
+- Application de bureau et Android : une actualisation en échec montre toujours les derniers contenus connus, mais la source affiche désormais l'erreur et la date de ces contenus. Sans cela, un compte Xtream refusé depuis des jours semblait fonctionner (mesuré chez le propriétaire : contenus du 21/12/2026 affichés sans message).
+- Les messages d'erreur réseau ne contiennent plus l'adresse demandée (celle d'un compte Xtream contient l'identifiant et le mot de passe).
+- Version web et TV : un refus du serveur (401, 403, identifiants) n'est plus retenté automatiquement ; seules les pannes du réseau et du serveur le sont. « Recharger cette source » reste disponible.
+- TV : quand la connexion native est refusée elle aussi (HTTP 403), le message indique que le blocage ne vient pas du navigateur et vise probablement l'adresse IP de la connexion.
+
 ## [0.11.0] - 2027-01-01
 
 ### Corrigé
