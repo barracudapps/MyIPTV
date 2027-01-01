@@ -91,6 +91,8 @@ export interface SourceResult {
   shared?: string[];
   /** Empreinte du contenu téléchargé (version web) : un contenu inchangé n'est pas réanalysé. */
   hash?: string;
+  /** Application native : actualisation en échec, contenus de la dernière lecture réussie montrés. */
+  staleError?: string;
   /** Contenu identique à l'empreinte fournie : le résultat précédent reste valable. */
   unchanged?: boolean;
   /** Films, séries, radios… de la source (version web), gardés dans le cache des sources. */

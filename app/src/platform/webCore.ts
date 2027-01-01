@@ -278,8 +278,9 @@ export function createWebCore(w: Wasm, env: CoreEnv): Backend {
     const sid = source.id;
     const st = ingestRetry.get(sid) ?? { attempt: 0 };
     clearTimeout(st.timer);
-    // Identifiants refusés : rien à espérer d'un nouvel essai, l'utilisateur corrige la source.
-    if (e instanceof XtreamError && e.failure === "credentials") return;
+    // Identifiants refusés ou accès refusé : un nouvel essai n'y change rien (et insister prolonge
+    // souvent un blocage) ; l'utilisateur corrige la source ou la recharge plus tard.
+    if (e instanceof XtreamError && (e.failure === "credentials" || e.failure === "refused")) return void note("catalogue: refus du serveur, pas de nouvel essai automatique");
     if (st.attempt >= INGEST_RETRY_MIN.length) return void note("catalogue: plus de nouvel essai avant « Recharger »");
     const min = INGEST_RETRY_MIN[st.attempt++];
     note(`catalogue: nouvel essai dans ${min} min`);

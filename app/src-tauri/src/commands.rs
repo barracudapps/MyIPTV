@@ -29,6 +29,9 @@ pub struct SourceResult {
     pub epg_urls: Vec<String>,
     pub risk: RiskReport,
     pub fetched_at: i64,
+    /// Actualisation en échec : la dernière version connue est montrée, avec l'erreur et sa date.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stale_error: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -54,11 +57,12 @@ async fn get_text(st: &AppState, url: &str) -> Res<String> {
 async fn get_text_ua(st: &AppState, url: &str, ua: Option<&str>) -> Res<String> {
     let user_agent = ua.map(str::trim).filter(|u| !u.is_empty()).map(String::from);
     let up = Upstream { url: url.into(), user_agent, referrer: None };
-    let r = st.http.get(url).headers(up.headers()).timeout(Duration::from_secs(120)).send().await.map_err(|e| format!("Téléchargement impossible : {e}"))?;
+    // Message sans l'adresse : celle d'un compte Xtream contient l'identifiant et le mot de passe.
+    let r = st.http.get(url).headers(up.headers()).timeout(Duration::from_secs(120)).send().await.map_err(|e| format!("Téléchargement impossible : {}", e.without_url()))?;
     if !r.status().is_success() {
         return Err(format!("Le serveur a répondu {}", r.status()));
     }
-    let bytes = r.bytes().await.map_err(|e| e.to_string())?;
+    let bytes = r.bytes().await.map_err(|e| e.without_url().to_string())?;
     let bytes = maybe_gunzip(&bytes).map_err(|e| e.to_string())?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
@@ -85,7 +89,8 @@ async fn get_m3u_progressive(st: &AppState, url: &str, sid: &str, partial: Parti
     use futures_util::StreamExt;
     let Some(send) = partial else { return get_text(st, url).await };
     let up = Upstream { url: url.into(), user_agent: None, referrer: None };
-    let r = st.http.get(url).headers(up.headers()).timeout(Duration::from_secs(120)).send().await.map_err(|e| format!("Téléchargement impossible : {e}"))?;
+    // Message sans l'adresse : celle d'un compte Xtream contient l'identifiant et le mot de passe.
+    let r = st.http.get(url).headers(up.headers()).timeout(Duration::from_secs(120)).send().await.map_err(|e| format!("Téléchargement impossible : {}", e.without_url()))?;
     if !r.status().is_success() {
         return Err(format!("Le serveur a répondu {}", r.status()));
     }
@@ -256,6 +261,7 @@ pub async fn load_source(st: St<'_>, source: Source, force: bool, on_partial: ta
     let path = st.cache_dir.join("sources").join(format!("{}.json", stable_key(&[&source.id])));
     let cached: Option<CachedSource> = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).filter(|c: &CachedSource| c.key == key);
 
+    let mut stale_error = None;
     let (playlist, fetched_at) = match cached {
         Some(c) if !force && now() - c.fetched_at < SOURCE_TTL => (c.playlist, c.fetched_at),
         cached => match fetch_playlist(&st, &source, send.as_ref().map(|f| f as &(dyn Fn(SourcePartial) + Send + Sync))).await {
@@ -264,9 +270,13 @@ pub async fn load_source(st: St<'_>, source: Source, force: bool, on_partial: ta
                 let _ = std::fs::write(&path, serde_json::to_vec(&c).unwrap_or_default());
                 (c.playlist, c.fetched_at)
             }
-            // Hors ligne : on garde la dernière version connue.
+            // Hors ligne ou refus : on garde la dernière version connue, mais l'erreur est montrée
+            // (sans elle, un compte Xtream bloqué depuis des jours semblait fonctionner).
             Err(e) => match cached {
-                Some(c) => (c.playlist, c.fetched_at),
+                Some(c) => {
+                    stale_error = Some(format!("{e} (contenus du {})", day_of(c.fetched_at)));
+                    (c.playlist, c.fetched_at)
+                }
                 None => return Err(e),
             },
         },
@@ -281,7 +291,22 @@ pub async fn load_source(st: St<'_>, source: Source, force: bool, on_partial: ta
     let vod_counts = counts(&playlist.vod);
     st.channels.write().await.insert(source.id.clone(), playlist.channels.clone());
     st.set_vod(&source.id, playlist.vod).await;
-    Ok(SourceResult { channels: playlist.channels, vod_counts, epg_urls, risk, fetched_at })
+    Ok(SourceResult { channels: playlist.channels, vod_counts, epg_urls, risk, fetched_at, stale_error })
+}
+
+/// Date (UTC) d'un horodatage en secondes, au format JJ/MM/AAAA.
+fn day_of(ts: i64) -> String {
+    // Jours civils depuis 1970 (algorithme de H. Hinnant), sans dépendance de date.
+    let z = ts.div_euclid(86_400) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+    format!("{d:02}/{m:02}/{y}")
 }
 
 /// Télécharge une source sans l'enregistrer, pour l'analyse de risque avant import.
@@ -289,7 +314,7 @@ pub async fn load_source(st: St<'_>, source: Source, force: bool, on_partial: ta
 pub async fn preview_source(st: St<'_>, source: Source) -> Res<SourceResult> {
     let p = fetch_playlist(&st, &source, None).await?;
     let risk = iptv_core::analyze(&risk_input(&p));
-    Ok(SourceResult { risk, vod_counts: counts(&p.vod), epg_urls: p.epg_urls, channels: vec![], fetched_at: now() })
+    Ok(SourceResult { risk, vod_counts: counts(&p.vod), epg_urls: p.epg_urls, channels: vec![], fetched_at: now(), stale_error: None })
 }
 
 pub(crate) fn jellyfin_headers(token: &str) -> reqwest::header::HeaderMap {
@@ -841,6 +866,13 @@ pub fn save_file(app: tauri::AppHandle, name: String, content: String) -> Res<St
 #[cfg(test)]
 mod tests {
     use super::classify_head;
+
+    #[test]
+    fn day_of_formats_utc_dates() {
+        assert_eq!(super::day_of(0), "01/01/1970");
+        assert_eq!(super::day_of(1_797_862_635), "21/12/2026");
+        assert_eq!(super::day_of(951_782_400), "29/02/2000");
+    }
 
     #[test]
     fn sniffs_real_formats() {

@@ -53,7 +53,8 @@ const tvFetch = ((url: string) => fetch(url, { headers: { "User-Agent": TV_UA } 
 /** Connexion native simulée : User-Agent choisi, pas d'Origin, corps rendu par morceaux. */
 const native: NativeGet = async (url, headers, onChunk) => {
   const r = await fetch(url, { headers });
-  if (!r.ok) throw new Error(`download failed ${r.status}`);
+  // Message du service de téléchargement de Tizen (mesuré sur la TV le 01/01/2027).
+  if (!r.ok) throw new Error(`Error with HTTP status: ${r.status}`);
   const text = await r.text();
   for (let i = 0; i < text.length; i += 40_000) await onChunk(text.slice(i, i + 40_000));
 };
@@ -121,6 +122,19 @@ describe("client Xtream sur un faux serveur", () => {
     expect(JSON.parse(cats)).toHaveLength(1);
     expect(seen).toHaveLength(3);
     expect(waits).toEqual([2000, 8000]);
+  });
+
+  it("refus aussi par la connexion native : blocage de l'adresse, pas du navigateur", async () => {
+    seen.length = 0;
+    const blockAll = (async () => new Response(NGINX_403, { status: 403 })) as unknown as typeof fetch;
+    const nativeBlocked: NativeGet = async () => {
+      throw new Error("Error with HTTP status: 403");
+    };
+    const c = xtreamClient({ urlOf, fetch: blockAll, nativeGet: nativeBlocked, sleep: noSleep });
+    const e = await (await c.get(source(), "get_vod_streams")).text().catch((x) => x);
+    expect((e as XtreamError).failure).toBe("refused");
+    expect((e as XtreamError).status).toBe(403);
+    expect((e as Error).message).toMatch(/adresse IP/);
   });
 
   it("panne durable : trois requêtes au plus, puis l'erreur du serveur", async () => {

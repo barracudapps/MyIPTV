@@ -133,6 +133,8 @@ const catalogErrors = new Map<string, string>();
  */
 const RETRY_MIN = [1, 5, 15, 60];
 const retries = new Map<string, { attempt: number; timer?: ReturnType<typeof setTimeout> }>();
+/** Message d'un refus du serveur (code HTTP 401/403 ou identifiants), en français comme en anglais. */
+const refusal = (m: string) => /HTTP 40[13]\b|\b40[13]\b/.test(m) || m === t("Identifiants Xtream refusés ou abonnement expiré.");
 function scheduleRetry(id: string, reload: () => void) {
   const st = retries.get(id) ?? { attempt: 0 };
   if (st.timer || st.attempt >= RETRY_MIN.length) return;
@@ -453,7 +455,7 @@ export const useLibrary = create<LibraryState>()((set, get) => ({
               for (const c of r.channels) if (known(c.url)) shared.push(c.url);
               else own.push(c);
             }
-            const entry: LoadedSource = { signature: sourceSignature(src), channels: own, shared, epgUrls: r.epgUrls, vodCounts: r.vodCounts ?? {}, fetchedAt: Date.now(), hash: r.hash };
+            const entry: LoadedSource = { signature: sourceSignature(src), channels: own, shared, epgUrls: r.epgUrls, vodCounts: r.vodCounts ?? {}, fetchedAt: Date.now(), hash: r.hash, error: r.staleError };
             release(before);
             loaded.set(src.id, entry);
             const rt = retries.get(src.id);
@@ -467,7 +469,9 @@ export const useLibrary = create<LibraryState>()((set, get) => ({
               release(before);
               changed = true;
               // Nouvel essai plus tard, avec un recul progressif (pas de rafale).
-              if (src.kind === "xtream" || src.kind === "m3uUrl") scheduleRetry(src.id, () => void get().loadAll());
+              // Un refus (401, 403, identifiants) n'est pas retenté tout seul : insister auprès d'un
+              // serveur qui bloque prolonge souvent le blocage. « Recharger cette source » reste possible.
+              if ((src.kind === "xtream" || src.kind === "m3uUrl") && !refusal(errorMessage(e))) scheduleRetry(src.id, () => void get().loadAll());
             }
           } finally {
             partials.delete(src.id);

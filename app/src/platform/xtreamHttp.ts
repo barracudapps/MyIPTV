@@ -158,7 +158,14 @@ export function xtreamClient(o: {
   function nativeBody(url: string, ua: string, array = true): XtreamBody {
     const feed = (onText: (t: string) => Promise<void> | void) =>
       o.nativeGet!(url, { "User-Agent": ua, Accept: "*/*" }, onText).catch((e) => {
-        throw new XtreamError(t("Le serveur Xtream refuse l'accès (HTTP 403), même par la connexion native de la TV avec le User-Agent « {ua} » ({detail}).", { ua, detail: e instanceof Error ? e.message.slice(0, 60) : "" }), "refused", 403);
+        if (e instanceof XtreamError) throw e;
+        // Le système ne rend qu'un message (« Error with HTTP status: 403 ») : le code en est tiré.
+        const m = e instanceof Error ? e.message : String(e);
+        const code = Number((/HTTP status:?\s*(\d{3})/i.exec(m) ?? [])[1] ?? 0);
+        if (code === 403)
+          throw new XtreamError(t("Le serveur Xtream refuse l'accès (HTTP 403), même par la connexion native de la TV avec un autre User-Agent : le blocage ne vient pas du navigateur. Le fournisseur bloque probablement l'adresse IP de votre connexion ; contactez-le, puis utilisez « Recharger cette source »."), "refused", 403);
+        if (code) throw xtreamHttpError(code);
+        throw new XtreamError(t("Connexion native de la TV en échec ({detail}).", { detail: m.replace(/[a-z]+:\/\/\S+/gi, "…").slice(0, 60) }), "network", 0);
       });
     return checkedBody(feed, array);
   }
