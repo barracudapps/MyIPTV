@@ -4,6 +4,20 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), ver
 
 ## [Non publié]
 
+## [0.11.0] - 2027-01-01
+
+### Corrigé
+- TV Samsung : les comptes Xtream dont le serveur refuse le navigateur de la TV se chargent de nouveau. Mesuré sur la TV du propriétaire : toutes les requêtes recevaient la page « 403 Forbidden » de nginx, alors que l'application sur Mac passait depuis le même réseau. Après un refus, la TV relit ce serveur par sa connexion native (service de téléchargement du système), avec le User-Agent de la source et sans l'en-tête Origin du navigateur ; listes, fiches et guide compris.
+- TV : les affiches des films et séries et les logos des chaînes s'affichent (Chromium 56 ne connaît pas `isIntersecting` : aucune image différée ne se chargeait, la grille ne se prolongeait pas au défilement).
+- Affiche absente, en cours de chargement ou en échec : pictogramme et titre à la place (aussi sur les navigateurs sans `aspect-ratio`) ; initiales des chaînes pendant le chargement de leur logo.
+- Un refus du serveur (401, 403) n'est plus relancé deux fois : seuls les pannes du réseau et les erreurs 5xx ont de nouveaux essais.
+- Message clair sur la source en échec : refus du serveur, identifiants refusés ou abonnement expiré, serveur injoignable ou indisponible, réponse vide, avec le code HTTP (au lieu de « injoignable ou identifiants refusés »).
+- Un échec ne se fige plus : la date de dernière lecture n'est écrite qu'après une lecture réussie, et un catalogue en échec est retenté après 2, 10, 30 puis 60 minutes (une requête à chaque fois).
+
+### Ajouté
+- Sources Xtream : réglage avancé « User-Agent » (vide : `VLC/3.0.21 LibVLC/3.0.21`, celui de l'application de bureau), utilisé par l'application de bureau et Android et par la connexion native de la TV. Une version web dans un navigateur ne peut pas changer son User-Agent.
+- Bouton « Recharger cette source » sur les sources Xtream et les sources en erreur ; les sources en échec sont retentées seules après 1, 5, 15 puis 60 minutes.
+
 ## [0.10.1] - 2026-12-21
 
 ### Corrigé
